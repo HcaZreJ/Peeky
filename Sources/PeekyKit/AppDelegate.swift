@@ -13,7 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         // 首个源码/JSON 原文文件打开时首屏高亮已无感知延迟。
         HighlightService.shared.warmUp()
 
-        buildMainMenu()
+        NSApp.mainMenu = makeMainMenu()
 
         let launchRequests = CommandLine.arguments
             .dropFirst()
@@ -48,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         showOpenPanel()
     }
 
-    private func buildMainMenu() {
+    func makeMainMenu() -> NSMenu {
         let mainMenu = NSMenu()
 
         let appMenuItem = NSMenuItem()
@@ -108,7 +108,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
         let editMenu = NSMenu(title: "Edit")
         editMenuItem.submenu = editMenu
+        // 文本编辑六项（target 为 nil，沿响应链交给焦点控件）：打开面板的路径框、⌘F 查找框里
+        // ⌘Z / ⌘X / ⌘V 靠这些菜单项才生效。查看文件的正文只读，正文有焦点时撤销、剪切、粘贴自动置灰。
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redoItem = editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editMenu.addItem(.separator())
 
@@ -182,7 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         refreshItem.target = self
         viewMenu.addItem(refreshItem)
 
-        NSApp.mainMenu = mainMenu
+        return mainMenu
     }
 
     // MARK: - Edit 菜单复制四件套（转发到当前 key/main 窗口的 PreviewWindowController）
