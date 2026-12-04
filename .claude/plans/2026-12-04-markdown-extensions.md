@@ -55,4 +55,5 @@ Markdown 预览（app 与终端版）补齐「GitHub 网页上能正常显示的
 - 2026-12-04：plan 写成，worktree `.claude/worktrees/md-extensions`（分支 `feat/md-extensions`，基于 main 8e02f62）。
 - U1 完成：`GitHubSlug`、`MarkdownLinkTarget`、`MarkdownLinkPolicy`（含 `peeky-file:` baseURL）、`MarkdownImageResource`，双层测试通过。
 - U2 完成：app 图片处理器、baseURL、CSP、标题 slug id + `data-heading-index`、链接分流、跨文件锚点（按标题原文对到锚点）。冒烟（临时测试文件放在 `/tmp/md-ext-smoke/markdownWebSmoke.swift`，不进仓库；用法：拷进 `Tests/smoke/`，把 `markdownWebView` 临时改成非 private，`--filter Smoke_markdownWeb` 单独跑，跑完撤回）：book-cases 44/44 图显示；相对、`..`、绝对、`file://`、空格中文文件名都显示，文本文件、指向文本的符号链接、不存在的不显示；页内锚点、大纲、Mermaid、查找脚本在 CSP 下正常；点不存在的文件留在原页；点 `.md` 带锚点开新标签并滚到标题。全量 572 通过。PATTERNS 规定窗口测试必须同步，WebView 行为只能冒烟，不进测试集。
-- 下一步 U3（终端版链接与 HTML 标签）。
+- U3 完成：终端版回车跟链接——本文锚点按标题原文也能跳；本机路径交后台查（文本文件开新标签并跳锚点，目录与图片等交系统，不存在时提示「找不到文件 …」）；标题锚点改用共用的 `GitHubSlug`；HTML 经 `HTMLText` 转文字（注释、脚本隐藏，`<details>` 摘要 ▸ 行，`<img>` 图片行，`<br>` 换行，其余标签只留文字）。kitty 冒烟通过（探针 `/tmp/md-ext-smoke/tui/a.md`）。全量 597 通过。
+- 下一步 U4（预处理与行内分段）。

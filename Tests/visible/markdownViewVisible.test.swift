@@ -34,6 +34,45 @@ private func markdownState(width: Int = 40, rows: Int = 30) -> TUIState {
     return state
 }
 
+private func markdownDocument(_ text: String, path: String, width: Int = 40) -> OpenedDocument {
+    OpenedDocument(
+        header: DocumentHeader(displayPath: path, details: ""),
+        store: LineStore(text),
+        presentation: .markdown,
+        markdown: MarkdownLayout.render(text, width: width, theme: .dark),
+        baseDirectory: URL(fileURLWithPath: "/docs")
+    )
+}
+
+private let linkSource = """
+# Guide
+
+[other](other%20doc.md#Second%20Part)
+
+[self](#Install%20Steps)
+
+[same](guide.md#install-steps)
+
+[site](https://example.com)
+
+## Install steps
+
+text
+"""
+
+/// /docs/guide.md 已读入（终端 40×12，标题离开头足够远，跳过去光标要动）。
+private func linkState() -> TUIState {
+    var state = TUIState(size: TerminalSize(columns: 40, rows: 12), document: .loading(path: "guide.md"))
+    state.activeFile = URL(fileURLWithPath: "/docs/guide.md")
+    _ = TUIReducer.reduce(&state, .loaded(markdownDocument(linkSource, path: "guide.md"), generation: state.generation))
+    return state
+}
+
+private func pressEnter(on text: String, _ state: inout TUIState) throws -> [TUIEffect] {
+    state.viewport.cursor = try #require(rowIndex(state, containing: text))
+    return TUIReducer.reduce(&state, .input(.key(KeyPress(key: .enter))))
+}
+
 private func rowIndex(_ state: TUIState, containing text: String) -> Int? {
     guard case let .loaded(document) = state.document else { return nil }
     return document.markdown?.rows.firstIndex { $0.spans.map(\.text).joined().contains(text) }
@@ -106,5 +145,43 @@ struct Visible_markdownView {
         state.viewport.cursor = try #require(rowIndex(state, containing: "print(1)"))
         let frame = FrameRenderer.render(state)
         #expect(frame.rowText(29).contains("Ln 8/9"))
+    }
+
+    @Test("回车：链到本机文件的先交后台查文件在不在（路径相对文档目录、解开百分号编码）")
+    func enterOnLocalFileLink() throws {
+        var state = linkState()
+        #expect(try pressEnter(on: "other", &state) == [.inspectLinkedFile(path: "/docs/other doc.md", anchor: "Second Part")])
+    }
+
+    @Test("回车：本文锚点写成标题原文也能跳；指向本文件自己的链接在本文跳")
+    func enterOnAnchorsInSameDocument() throws {
+        var state = linkState()
+        let heading = try #require(rowIndex(state, containing: "Install steps"))
+        #expect(try pressEnter(on: "self", &state).isEmpty)
+        #expect(state.viewport.cursor == heading)
+        #expect(try pressEnter(on: "same", &state).isEmpty)
+        #expect(state.viewport.cursor == heading)
+    }
+
+    @Test("查到是文本文件：开新标签，读入后光标落在锚点对应的标题")
+    func linkedTextFileOpensInNewTabAtAnchor() throws {
+        var state = linkState()
+        let effects = TUIReducer.reduce(&state, .linkedFileInspected(path: "/docs/other.md", anchor: "Second Part", kind: .file))
+        #expect(state.tabs.count == 2)
+        #expect(state.activeFile?.path == "/docs/other.md")
+        #expect(effects.contains { if case let .load(url, _, _, _, _, _, _) = $0 { url.path == "/docs/other.md" } else { false } })
+        let other = "# Other\n\n" + (1...30).map { "line \($0)" }.joined(separator: "\n\n") + "\n\n## Second Part\n\nhere"
+        _ = TUIReducer.reduce(&state, .loaded(markdownDocument(other, path: "other.md"), generation: state.generation))
+        #expect(state.viewport.cursor == rowIndex(state, containing: "Second Part"))
+    }
+
+    @Test("查到是图片或目录交系统打开；不存在时提示，不开标签")
+    func linkedNonTextFiles() {
+        var state = linkState()
+        #expect(TUIReducer.reduce(&state, .linkedFileInspected(path: "/docs/pic.png", anchor: nil, kind: .file)) == [.open(target: "file:///docs/pic.png", baseDirectory: nil)])
+        #expect(TUIReducer.reduce(&state, .linkedFileInspected(path: "/docs/assets", anchor: nil, kind: .directory)) == [.open(target: "file:///docs/assets/", baseDirectory: nil)])
+        _ = TUIReducer.reduce(&state, .linkedFileInspected(path: "/docs/gone.md", anchor: nil, kind: .missing))
+        #expect(state.toast == "找不到文件 gone.md")
+        #expect(state.tabs.count == 1)
     }
 }

@@ -37,4 +37,21 @@ struct Hidden_gitHubSlug {
         #expect(first.next(for: "?") == "")
         #expect(first.next(for: "!") == "-1")
     }
+
+    @Test("空的 # 不对到任何锚点，哪怕文档里有全是标点、锚点为空串的标题")
+    func test_gitHubSlug_resolveEmpty() {
+        #expect(GitHubSlug.resolve("", among: ["", "a"]) == nil)
+    }
+
+    @Test("已带重名后缀的锚点原样对上；按规则转换后的写法也对上")
+    func test_gitHubSlug_resolveSuffixedAndPunctuated() {
+        let anchors: Set<String> = ["setup", "setup-1", "whats-new-v20"]
+        #expect(GitHubSlug.resolve("setup-1", among: anchors) == "setup-1")
+        #expect(GitHubSlug.resolve("What's new? (v2.0)", among: anchors) == "whats-new-v20")
+    }
+
+    @Test("坏的百分号编码按原文去找")
+    func test_gitHubSlug_resolveBadPercentEncoding() {
+        #expect(GitHubSlug.resolve("100%", among: ["100"]) == "100")
+    }
 }

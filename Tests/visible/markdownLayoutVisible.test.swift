@@ -100,4 +100,17 @@ struct Visible_markdownLayout {
         #expect(linkRow.spans.contains { $0.text == "docs" && $0.style.link == "https://example.com" && $0.style.underline })
         #expect(linkRow.links == ["https://example.com"])
     }
+
+    @Test("HTML：注释隐藏，<details> 显示摘要与内容，行内 <br> 换行，<sup> 等标签只留文字")
+    func htmlTags() {
+        let laid = rows("<!-- note -->\n\n<details>\n<summary>More</summary>\n\nBody text\n\n</details>\n\nA<br>B<sup>1</sup>")
+        let texts = laid.map { text($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        #expect(texts == ["▸ More", "Body text", "A", "B1"])
+    }
+
+    @Test("标题锚点按 GitHub 规则：行内代码算字，重名加后缀，加了后缀撞上的继续加")
+    func headingAnchors() {
+        let laid = rows("# The `peek` tool\n\n## A\n\n## A\n\n## A-1")
+        #expect(laid.compactMap(\.anchor) == ["the-peek-tool", "a", "a-1", "a-1-1"])
+    }
 }

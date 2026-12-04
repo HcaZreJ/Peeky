@@ -337,7 +337,7 @@ package enum MarkdownLayout {
         let lineOffset: Int
         var codeBlockIndex = 0
         var listDepth = 0
-        var slugCounts: [String: Int] = [:]
+        var slugs = GitHubSlug.Generator()
         /// H1 / H2 按放大文字排；只放大顶层标题（列表、引用的前缀会让放大块错位）
         var scaledHeadings = false
         var containerDepth = 0
@@ -393,11 +393,40 @@ package enum MarkdownLayout {
             case is ThematicBreak:
                 return [Line(spans: [.decoration(String(repeating: "─", count: width), style: CellStyle(foreground: theme.border))], sourceLine: line)]
             case let html as HTMLBlock:
-                return trimmedCode(html.rawHTML).split(separator: "\n", omittingEmptySubsequences: false).enumerated().map { offset, text in
-                    Line(spans: [StyledSpan(text: String(text), style: CellStyle(foreground: theme.muted))], sourceLine: line + offset)
-                }
+                return htmlBlock(html, width: width, sourceLine: line)
             default:
                 return blocks(Array(markup.children), width: width)
+            }
+        }
+
+        /// 整块 HTML 转成文字（`HTMLText`）：摘要行前加 ▸ 并加粗，标题行强调色加粗，图片行像 Markdown 图片一样
+        /// 显示 `[图片] alt`；每行按宽度折行，记着自己在源文件的行号。
+        func htmlBlock(_ html: HTMLBlock, width: Int, sourceLine line: Int) -> [Line] {
+            HTMLText.blockLines(html.rawHTML).flatMap { htmlLine -> [Line] in
+                var text = htmlLine.text
+                var style = CellStyle.plain
+                var target: String?
+                switch htmlLine.kind {
+                case .text:
+                    break
+                case .heading:
+                    style.bold = true
+                    style.foreground = theme.headingAccent
+                case .summary:
+                    text = "▸ " + text
+                    style.bold = true
+                case let .image(source):
+                    text = "[图片] " + text
+                    style.foreground = theme.muted
+                    style.link = Self.resolvedLink(source)
+                    target = source
+                }
+                let segment = [StyledSpan(text: text, style: style, target: target)]
+                let rows = WrapEngine.wrap(segment, width: width)
+                let joiners = Self.joiners(original: segment, rows: rows)
+                return rows.enumerated().map { index, row in
+                    Line(spans: row, sourceLine: line + htmlLine.lineOffset, links: Self.targets(in: row), joinsPrevious: joiners[index])
+                }
             }
         }
 
@@ -813,9 +842,17 @@ package enum MarkdownLayout {
             case is LineBreak:
                 return [.lineBreak]
             case let html as InlineHTML:
-                var htmlStyle = style
-                htmlStyle.foreground = theme.muted
-                return [span(html.rawHTML, htmlStyle)]
+                switch HTMLText.inlineTag(html.rawHTML) {
+                case .lineBreak:
+                    return [.lineBreak]
+                case .hidden:
+                    return []
+                case let .image(source, alt):
+                    var imageStyle = style
+                    imageStyle.foreground = theme.muted
+                    imageStyle.link = Self.resolvedLink(source)
+                    return [.text(StyledSpan(text: "[图片] " + (alt.isEmpty ? source : alt), style: imageStyle, target: source))]
+                }
             default:
                 return markup.children.flatMap { inline($0, style: style, target: target) }
             }
@@ -827,20 +864,9 @@ package enum MarkdownLayout {
             return destination
         }
 
-        /// GitHub 规则的标题锚点：小写、去掉标点（保留字母数字与 - _）、空格换成 -，重复的加 -1、-2。
+        /// 标题锚点：GitHub 规则（与 app 预览的标题 `id` 相同），重名的加 -1、-2。
         mutating func slug(for heading: Heading) -> String {
-            let plain = MarkdownRenderer.plainDisplayText(of: heading).lowercased()
-            var slug = ""
-            for character in plain {
-                if character == " " {
-                    slug.append("-")
-                } else if character.isLetter || character.isNumber || character == "-" || character == "_" {
-                    slug.append(character)
-                }
-            }
-            let count = slugCounts[slug, default: 0]
-            slugCounts[slug] = count + 1
-            return count == 0 ? slug : "\(slug)-\(count)"
+            slugs.next(for: MarkdownRenderer.anchorText(of: heading))
         }
     }
 }

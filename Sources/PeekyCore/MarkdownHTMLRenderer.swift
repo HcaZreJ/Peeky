@@ -40,15 +40,6 @@ package enum MarkdownHTMLRenderer {
         return anchors
     }
 
-    /// 文内 `#…` 链接对到哪个标题锚点：原样、转小写、按 GitHub 规则转成锚点，依次去找；都找不到时 nil。
-    package static func resolveInPageAnchor(_ fragment: String, anchors: Set<String>) -> String? {
-        let decoded = fragment.removingPercentEncoding ?? fragment
-        for candidate in [decoded, decoded.lowercased(), GitHubSlug.slug(decoded)] where anchors.contains(candidate) {
-            return candidate
-        }
-        return nil
-    }
-
     /// `file://` 写法的图片地址改成路径（仍带百分号编码），交给文档基准地址解析；其余原样。
     package static func imageSource(_ source: String) -> String {
         guard source.lowercased().hasPrefix("file://"), let url = URL(string: source), url.isFileURL else { return source }
@@ -600,7 +591,7 @@ private final class MarkdownHTMLVisitor: MarkupVisitor {
 
         var href = destination
         if destination.hasPrefix("#"),
-           let anchor = MarkdownHTMLRenderer.resolveInPageAnchor(String(destination.dropFirst()), anchors: anchorSet) {
+           let anchor = GitHubSlug.resolve(String(destination.dropFirst()), among: anchorSet) {
             href = "#" + anchor
         }
         return "<a href=\"\(MarkdownHTMLRenderer.escapeAttribute(href))\">\(inner)</a>"

@@ -29,6 +29,16 @@ package enum GitHubSlug {
         }
     }
 
+    /// 链接里 `#` 后面的部分对到哪个标题锚点：先解百分号编码，再按原样、转小写、按本规则转换依次去找；
+    /// 都找不到（或是空的）时 nil。文档里手写的 `#Setup`、`#Getting%20Started` 因此也跳得到。
+    package static func resolve(_ fragment: String, among anchors: Set<String>) -> String? {
+        let decoded = fragment.removingPercentEncoding ?? fragment
+        for candidate in [decoded, decoded.lowercased(), slug(decoded)] where !candidate.isEmpty && anchors.contains(candidate) {
+            return candidate
+        }
+        return nil
+    }
+
     /// 同一文档里给标题逐个取锚点：重名的从第二个起加 `-1`、`-2`；加了后缀仍撞上已有锚点时
     /// 在撞上的那个后面继续加（与 github-slugger 相同，`a`、`a`、`a-1` 得到 `a`、`a-1`、`a-1-1`）。
     package struct Generator: Equatable, Sendable {

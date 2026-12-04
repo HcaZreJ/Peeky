@@ -47,4 +47,14 @@ struct Visible_gitHubSlug {
         let slugs = ["a", "a", "a-1"].map { generator.next(for: $0) }
         #expect(slugs == ["a", "a-1", "a-1-1"])
     }
+
+    @Test("链接里 # 后面的部分对到标题锚点：原样、转小写、按规则转换依次去找，百分号编码先解开")
+    func test_gitHubSlug_resolve() {
+        let anchors: Set<String> = ["second-part", "faq", "第二节"]
+        #expect(GitHubSlug.resolve("faq", among: anchors) == "faq")
+        #expect(GitHubSlug.resolve("FAQ", among: anchors) == "faq")
+        #expect(GitHubSlug.resolve("Second%20Part", among: anchors) == "second-part")
+        #expect(GitHubSlug.resolve("%E7%AC%AC%E4%BA%8C%E8%8A%82", among: anchors) == "第二节")
+        #expect(GitHubSlug.resolve("missing", among: anchors) == nil)
+    }
 }

@@ -106,7 +106,7 @@ struct Visible_markdownHTMLRenderer {
     func test_markdownHTMLRenderer_headingAnchorsForLinkedDocuments() {
         let result = MarkdownHTMLRenderer.renderWithOutline("# Doc B\n\n## Second Part\n\n##### Deep\n\n## Second Part")
         #expect(result.headingAnchors == ["doc-b", "second-part", "deep", "second-part-1"])
-        #expect(MarkdownHTMLRenderer.resolveInPageAnchor("Second%20Part", anchors: Set(result.headingAnchors)) == "second-part")
+        #expect(GitHubSlug.resolve("Second%20Part", among: Set(result.headingAnchors)) == "second-part")
     }
 
     @Test("renderWithOutline 提取的大纲与 html 标题 id 对应；documentHTML 组装出完整文档骨架")

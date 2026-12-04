@@ -150,6 +150,13 @@ package final class TUIRuntime {
             }
         case let .renderDiagrams(sources, generation):
             renderDiagrams(sources, generation: generation)
+        case let .inspectLinkedFile(path, anchor):
+            Task.detached(priority: .userInitiated) { [weak self] in
+                var isDirectory: ObjCBool = false
+                let exists = FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
+                let kind: LinkedFileKind = !exists ? .missing : isDirectory.boolValue ? .directory : .file
+                await self?.dispatch(.linkedFileInspected(path: path, anchor: anchor, kind: kind))
+            }
         case let .discoverTreeRoot(url):
             Task.detached(priority: .userInitiated) { [weak self] in
                 let repoRoot = RepoRoot.discover(from: url)
