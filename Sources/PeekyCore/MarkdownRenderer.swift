@@ -65,4 +65,20 @@ package enum MarkdownRenderer {
         }
         return combined
     }
+
+    /// 生成标题锚点用的文字：同 GitHub 取页面上显示出来的文字——行内代码计入，行内 HTML 标签与图片不计入。
+    package static func anchorText(of markup: Markup) -> String {
+        switch markup {
+        case let text as Text:
+            return text.string
+        case let inlineCode as InlineCode:
+            return inlineCode.code
+        case is SoftBreak:
+            return " "
+        case is LineBreak, is InlineHTML, is Image:
+            return ""
+        default:
+            return markup.children.map(anchorText(of:)).joined()
+        }
+    }
 }

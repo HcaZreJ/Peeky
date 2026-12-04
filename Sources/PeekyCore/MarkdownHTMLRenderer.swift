@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Markdown
 
@@ -17,9 +18,39 @@ package enum MarkdownHTMLRenderer {
     package static func renderWithOutline(_ markdown: String) -> (html: String, outline: [MarkdownOutlineItem], hasMermaid: Bool) {
         let extracted = extractFrontmatter(markdown)
         let document = Document(parsing: extracted.body, options: [.disableSmartOpts])
-        let visitor = MarkdownHTMLVisitor()
+        let visitor = MarkdownHTMLVisitor(headingAnchors: headingAnchors(in: document))
         let bodyHTML = document.children.map { visitor.visit($0) }.joined()
         return (extracted.html + bodyHTML, visitor.outline, visitor.hasMermaid)
+    }
+
+    /// 文档里每个标题（任意级别、含引用与列表里的）按出现顺序的 GitHub 锚点。
+    package static func headingAnchors(in document: Document) -> [String] {
+        var generator = GitHubSlug.Generator()
+        var anchors: [String] = []
+        func walk(_ markup: Markup) {
+            if let heading = markup as? Heading {
+                anchors.append(generator.next(for: MarkdownRenderer.anchorText(of: heading)))
+                return
+            }
+            for child in markup.children { walk(child) }
+        }
+        walk(document)
+        return anchors
+    }
+
+    /// 文内 `#…` 链接对到哪个标题锚点：原样、转小写、按 GitHub 规则转成锚点，依次去找；都找不到时 nil。
+    package static func resolveInPageAnchor(_ fragment: String, anchors: Set<String>) -> String? {
+        let decoded = fragment.removingPercentEncoding ?? fragment
+        for candidate in [decoded, decoded.lowercased(), GitHubSlug.slug(decoded)] where anchors.contains(candidate) {
+            return candidate
+        }
+        return nil
+    }
+
+    /// `file://` 写法的图片地址改成路径（仍带百分号编码），交给文档基准地址解析；其余原样。
+    package static func imageSource(_ source: String) -> String {
+        guard source.lowercased().hasPrefix("file://"), let url = URL(string: source), url.isFileURL else { return source }
+        return url.absoluteURL.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? source
     }
 
     /// 顶部 YAML frontmatter (`---\n…\n---`) 剥离：命中则解析为 `key → 值` 序列
@@ -180,12 +211,14 @@ package enum MarkdownHTMLRenderer {
     /// 这个函数。`peekyDiagramsReady` 在图全部画完后兑现（不画图时一开始就兑现），跳到标题与
     /// 恢复滚动位置都排在它后面，免得图把内容撑高后位置跑偏。
     package static func documentHTML(bodyHTML: String, css: String, rendersDiagrams: Bool = false) -> String {
-        """
+        let script = pageScript(rendersDiagrams: rendersDiagrams)
+        return """
         <!doctype html>
         <html>
         <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta http-equiv="Content-Security-Policy" content="\(contentSecurityPolicy(script: script))">
         <style>\(css)</style>
         <style>
         html,body{margin:0}
@@ -217,11 +250,36 @@ package enum MarkdownHTMLRenderer {
         </style>
         </head>
         <body><article class="markdown-body">\(bodyHTML)</article></body>
-        <script>\(rendersDiagrams ? diagramScript : "window.peekyDiagramsReady=Promise.resolve();")
-        function scrollToHeading(n){window.peekyDiagramsReady.then(function(){var e=document.getElementById('heading-'+n);if(e)e.scrollIntoView();});}
-        function peekyScrollTo(y){window.peekyDiagramsReady.then(function(){window.scrollTo(0,y);});}</script>
+        <script>\(script)</script>
         </html>
         """
+    }
+
+    /// 页面自己的脚本：图画完的 Promise、按大纲序号与按锚点滚动、恢复滚动位置（画图时再加画图函数）。
+    private static func pageScript(rendersDiagrams: Bool) -> String {
+        """
+        \(rendersDiagrams ? diagramScript : "window.peekyDiagramsReady=Promise.resolve();")
+        function scrollToHeading(n){window.peekyDiagramsReady.then(function(){var e=document.querySelector('[data-heading-index="'+n+'"]');if(e)e.scrollIntoView();});}
+        function scrollToAnchor(id){window.peekyDiagramsReady.then(function(){var e=document.getElementById(id)||document.getElementById(id.toLowerCase());if(e)e.scrollIntoView();});}
+        function peekyScrollTo(y){window.peekyDiagramsReady.then(function(){window.scrollTo(0,y);});}
+        """
+    }
+
+    /// 内容安全策略：脚本只放行页面自己的那一段（按内容哈希），文档里写的 `<script>` 与 `onerror=` 之类的属性
+    /// 不执行——app 的 `peeky-file:` 处理器能读本机图片，不能让文档里的脚本借它读文件。app 注入的脚本
+    /// （选区、查找、mermaid.js）不受页面策略限制。图片可来自本机、data: 与网络；样式允许内联（Mermaid 的 SVG 需要）。
+    private static func contentSecurityPolicy(script: String) -> String {
+        let hash = Data(SHA256.hash(data: Data(script.utf8))).base64EncodedString()
+        return [
+            "default-src 'none'",
+            "img-src \(MarkdownLinkPolicy.documentScheme): data: https: http:",
+            "media-src https: http:",
+            "style-src 'unsafe-inline'",
+            "font-src data:",
+            "script-src 'sha256-\(hash)'",
+            "base-uri 'none'",
+            "form-action 'none'",
+        ].joined(separator: "; ")
     }
 
     /// Mermaid 图的样式：画好后藏起源码，图居中、过宽时横向滚动；画不出来时源码下面一行红字说明原因。
@@ -337,8 +395,16 @@ private final class MarkdownHTMLVisitor: MarkupVisitor {
 
     private(set) var outline: [MarkdownOutlineItem] = []
     private(set) var hasMermaid = false
-    private var headingCount = 0
+    /// 文档里每个标题按出现顺序的锚点（`MarkdownHTMLRenderer.headingAnchors`）
+    private let headingAnchors: [String]
+    private let anchorSet: Set<String>
+    private var headingOrdinal = 0
     private var linkDepth = 0
+
+    init(headingAnchors: [String]) {
+        self.headingAnchors = headingAnchors
+        self.anchorSet = Set(headingAnchors)
+    }
 
     /// `MarkupVisitor.visit(_:)`'s default protocol-extension implementation
     /// is declared `mutating`, which would force every call site (including
@@ -361,16 +427,19 @@ private final class MarkdownHTMLVisitor: MarkupVisitor {
         "<p>\(inlineHTML(paragraph))</p>"
     }
 
+    /// 标题：`id` 是 GitHub 锚点；h1–h4 另带 `data-heading-index`（与 `outline` 下标一致，供大纲跳转）。
     func visitHeading(_ heading: Heading) -> String {
         let inner = inlineHTML(heading)
         let tag = "h\(heading.level)"
+        let anchor = headingOrdinal < headingAnchors.count ? headingAnchors[headingOrdinal] : ""
+        headingOrdinal += 1
+        let idAttribute = " id=\"\(MarkdownHTMLRenderer.escapeAttribute(anchor))\""
 
         guard heading.level <= 4 else {
-            return "<\(tag)>\(inner)</\(tag)>"
+            return "<\(tag)\(idAttribute)>\(inner)</\(tag)>"
         }
 
-        let index = headingCount
-        headingCount += 1
+        let index = outline.count
         outline.append(
             MarkdownOutlineItem(
                 level: heading.level,
@@ -379,7 +448,7 @@ private final class MarkdownHTMLVisitor: MarkupVisitor {
             )
         )
 
-        return "<\(tag) id=\"heading-\(index)\">\(inner)</\(tag)>"
+        return "<\(tag)\(idAttribute) data-heading-index=\"\(index)\">\(inner)</\(tag)>"
     }
 
     func visitBlockQuote(_ blockQuote: BlockQuote) -> String {
@@ -527,12 +596,17 @@ private final class MarkdownHTMLVisitor: MarkupVisitor {
         let inner = inlineHTML(link)
         linkDepth -= 1
 
-        return "<a href=\"\(MarkdownHTMLRenderer.escapeAttribute(destination))\">\(inner)</a>"
+        var href = destination
+        if destination.hasPrefix("#"),
+           let anchor = MarkdownHTMLRenderer.resolveInPageAnchor(String(destination.dropFirst()), anchors: anchorSet) {
+            href = "#" + anchor
+        }
+        return "<a href=\"\(MarkdownHTMLRenderer.escapeAttribute(href))\">\(inner)</a>"
     }
 
     func visitImage(_ image: Image) -> String {
         let alt = MarkdownHTMLRenderer.plainText(of: image)
-        let source = image.source ?? ""
+        let source = MarkdownHTMLRenderer.imageSource(image.source ?? "")
         return "<img src=\"\(MarkdownHTMLRenderer.escapeAttribute(source))\" alt=\"\(MarkdownHTMLRenderer.escapeAttribute(alt))\">"
     }
 

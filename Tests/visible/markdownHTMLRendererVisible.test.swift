@@ -29,12 +29,12 @@ private func element<T>(_ array: [T], _ index: Int) -> T? {
 @Suite("Visible_markdownHTMLRenderer")
 struct Visible_markdownHTMLRenderer {
 
-    @Test("标题带序号 id、段落包裹、行内加粗/斜体/代码均按契约渲染")
+    @Test("标题带锚点 id 与大纲序号、段落包裹、行内加粗/斜体/代码均按契约渲染")
     func test_markdownHTMLRenderer_headingsParagraphAndInlineFormatting() throws {
         let markdown = "# Title\n\nA paragraph with **bold**, *em*, and `code`."
         let html = MarkdownHTMLRenderer.renderHTML(markdown)
 
-        #expect(html.contains("<h1 id=\"heading-0\">Title</h1>"))
+        #expect(html.contains("<h1 id=\"title\" data-heading-index=\"0\">Title</h1>"))
         #expect(html.contains("<p>"))
         #expect(html.contains("<strong>bold</strong>"))
         #expect(html.contains("<em>em</em>"))
@@ -117,9 +117,9 @@ struct Visible_markdownHTMLRenderer {
         #expect(third.level == 3)
         #expect(third.title == "Three")
 
-        #expect(result.html.contains("<h1 id=\"heading-0\">One</h1>"))
-        #expect(result.html.contains("<h2 id=\"heading-1\">Two</h2>"))
-        #expect(result.html.contains("<h3 id=\"heading-2\">Three</h3>"))
+        #expect(result.html.contains("<h1 id=\"one\" data-heading-index=\"0\">One</h1>"))
+        #expect(result.html.contains("<h2 id=\"two\" data-heading-index=\"1\">Two</h2>"))
+        #expect(result.html.contains("<h3 id=\"three\" data-heading-index=\"2\">Three</h3>"))
 
         let doc = MarkdownHTMLRenderer.documentHTML(
             bodyHTML: "<h1 id=\"heading-0\">Hi</h1>",
@@ -186,6 +186,34 @@ struct Visible_markdownHTMLRenderer {
         let doc = MarkdownHTMLRenderer.documentHTML(bodyHTML: "", css: "")
 
         #expect(doc.contains("function scrollToHeading(n){window.peekyDiagramsReady.then("))
+        #expect(doc.contains("function scrollToAnchor(id){window.peekyDiagramsReady.then("))
         #expect(doc.contains("function peekyScrollTo(y){window.peekyDiagramsReady.then("))
+    }
+    // MARK: - 锚点、本地图片、页面安全策略
+
+    @Test("标题 id 用 GitHub 锚点，重名的加 -1；文内 #… 链接写成与标题 id 一致")
+    func test_markdownHTMLRenderer_headingAnchorsAndInPageLinks() {
+        let html = MarkdownHTMLRenderer.renderHTML("[去设置](#Setup) [去第二节](#第二节-标题)\n\n## Setup\n\n## 第二节 标题\n\n## Setup")
+        #expect(html.contains("<h2 id=\"setup\" data-heading-index=\"0\">Setup</h2>"))
+        #expect(html.contains("<h2 id=\"第二节-标题\" data-heading-index=\"1\">第二节 标题</h2>"))
+        #expect(html.contains("<h2 id=\"setup-1\" data-heading-index=\"2\">Setup</h2>"))
+        #expect(html.contains("<a href=\"#setup\">去设置</a>"))
+        #expect(html.contains("<a href=\"#第二节-标题\">去第二节</a>"))
+    }
+
+    @Test("file:// 写法的图片地址改成路径，交给文档基准地址解析；相对路径原样保留")
+    func test_markdownHTMLRenderer_fileImageSource() {
+        let html = MarkdownHTMLRenderer.renderHTML("![a](file:///tmp/shots/a%20b.png) ![b](../assets/b.png)")
+        #expect(html.contains("<img src=\"/tmp/shots/a%20b.png\" alt=\"a\">"))
+        #expect(html.contains("<img src=\"../assets/b.png\" alt=\"b\">"))
+    }
+
+    @Test("整页带内容安全策略：只放行页面自己的脚本，文档里的脚本不执行，图片可来自本机与网络")
+    func test_markdownHTMLRenderer_contentSecurityPolicy() {
+        let doc = MarkdownHTMLRenderer.documentHTML(bodyHTML: "<script>alert(1)</script>", css: "")
+        #expect(doc.contains("<meta http-equiv=\"Content-Security-Policy\""))
+        #expect(doc.contains("script-src 'sha256-"))
+        #expect(doc.contains("img-src peeky-file: data: https: http:"))
+        #expect(!doc.contains("script-src 'unsafe-inline'"))
     }
 }

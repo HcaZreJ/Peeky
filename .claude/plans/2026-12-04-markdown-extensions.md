@@ -1,0 +1,55 @@
+# Markdown 扩展语法补齐（方案 A）
+
+## 要做什么
+
+Markdown 预览（app 与终端版）补齐「GitHub 网页上能正常显示的写法」，再加上本机常用、GitHub 不支持的三种：反斜杠括号公式、`[[双中括号链接]]`、`:::tip` 冒号提示框。另外修好链接、本地图片、标题跳转。分三批：
+
+1. 链接与图片：app 能显示本地图片（相对路径、绝对路径、`file://`）；点链向其他文件的链接在 peeky 里打开；标题锚点用 GitHub 规则，`[见第二节](#第二节)` 能跳；终端版的 HTML 标签（注释隐藏、`<br>` 换行、`<details>` 显示摘要与内容、`<sup>` `<sub>` 等去掉标签只留文字）。
+2. 脚注 `[^x]`、提示框 `> [!NOTE]` 五种与 `:::tip`、`[[双中括号链接]]`、emoji 短码 `:rocket:`。
+3. 数学公式：`$…$`、`$$…$$`、` ```math `、`\(…\)`、`\[…\]`。
+
+## 不做什么
+
+`H~2~O` / `x^2^` 上下标写法、`==高亮==`、定义列表、缩写、`[TOC]`、文献引用 `[@key]`、行内脚注 `^[…]`、标题 `{#id}`。不换解析库（继续用 swift-markdown 0.8.0），不新增 SPM 依赖。
+
+## 验收判据
+
+- `~/Documents/coeval-task-sources/pharma-ra/pharma-ra-100-keywords.md`：正文显示上标编号、可点；文末编号来源列表，每条带 ↩ 可点回正文；app 与终端版都对。
+- `~/.agents/skills/interface-design/references/book-cases.md` 的 44 张相对路径图片在 app 里全部显示；`saas-cases.md` 的链接点了能打开。
+- Claude Code 记忆文件里的 `[[名字]]` 点了打开同目录的 `名字.md`。
+- 探针文档（每种写法一例）在 app 浅色、深色与终端版里逐项对得上上面三批的描述。
+- 全量测试 0 失败；新增纯函数模块按 visible / hidden 双层 test-first。
+
+## 已经决定的事项
+
+- 用户 2026-12-04 原话：「A，做完且自己验收通过之前不用向我汇报了」。A 的内容：「GitHub 支持的全部补上，再加上 GitHub 不支持、但你本机用得较多的三种：反斜杠括号写法的数学公式（随美元符号公式一起做）、双中括号链接和冒号提示框。」「`H~2~O`、`x^2^` 这种上下标写法、高亮、定义列表等暂不做。」
+- 分工（与会话「interface-design photo rendering」约定）：app 本地图片、链接判定、`.md` 链接在 peeky 里打开、标题锚点归本 plan；终端版多图段落（`MarkdownLayout` 的 `blockImage` / `imageLines`、`terminalImageVisible` 测试）归对方，分支 `feat/md-local-images`。
+- 页内跳转判定：链接去掉 `#` 后面的部分后等于当前文档地址，就是页内跳转。
+- app 文档基准地址用自定义 scheme `peeky-file:`（`URLComponents(scheme:path:)`，无 `//`）作 `loadHTMLString` 的 baseURL，`WKURLSchemeHandler` 只供图片类文件，大小上限 `PreviewBudget.maxPreviewBytes`；链接导航一律在策略里取消、由 app 分流；`file://` 图片地址渲染时改写成路径。页面加 CSP：文档里的 `<script>` 与事件属性不执行（防止恶意 md 借图片 scheme 读本机文件）。
+- 扩展语法的识别写成 PeekyCore 里的纯函数，app 与终端版共用。解析前做一遍保持行号不变的预处理（公式、脚注定义、`:::` 容器），解析后在文字节点里认脚注引用、emoji、`[[ ]]`。
+- 美元符号公式用 Pandoc 规则：开头 `$` 后不是空白，结尾 `$` 前不是空白、后面不紧跟数字；`\$` 是普通美元符号。
+- app 公式用 KaTeX（MIT，构建脚本固定版本与校验和下载，产物 checked-in），只在文档含公式时注入。终端版独立成行的公式画成图（沿用 Mermaid 的后台辅助程序），画不出来或终端不能显示图片时显示源码；行内公式转成 Unicode 文字。
+
+## 否决方案
+
+- 换 md4c / swift-markdownkit / markdown-it：换库要重写两套显示代码，md4c 还丢行号（调研报告结论，用户选 A 时接受）。
+- 方案 B（只补 GitHub 支持的）、方案 C（全部扩展，含单波浪号下标）：用户选了 A。
+
+## 工作单元
+
+| 编号 | 内容 | 批次 |
+|---|---|---|
+| U1 | PeekyCore：`GitHubSlug`（从终端版移来共用）、`MarkdownLinkTarget`（链接分类：页内 / 本地文件 / 外部）、`MarkdownLinkPolicy` 改成按文档地址判断 | 1 |
+| U2 | app：`peeky-file:` scheme 处理器、baseURL、`file://` 改写、CSP、标题 id 改 slug、大纲按 id 跳、链接点击分流（文本文件在 peeky 开、目录与其他文件交系统） | 1 |
+| U3 | 终端版：链接打开本地文本文件进新标签（带锚点跳转）、HTML 标签处理 | 1 |
+| U4 | PeekyCore：预处理（`:::` 容器转提示框、脚注定义抽出与引用编号、公式保护）与行内分段（脚注引用、emoji、`[[ ]]`）；emoji 对照表资源 | 2 |
+| U5 | app：脚注、提示框、emoji、`[[ ]]` 的 HTML 与样式 | 2 |
+| U6 | 终端版：脚注、提示框、emoji、`[[ ]]` 的排版 | 2 |
+| U7 | PeekyCore：公式识别（并入 U4 的预处理）、LaTeX 转 Unicode（终端行内公式） | 3 |
+| U8 | app：KaTeX 打包脚本与资源、公式渲染 | 3 |
+| U9 | 终端版：独立公式画成图（辅助程序加公式模式） | 3 |
+| U10 | 文档（PROJECT / PATTERNS / TECHSTACK / DEVFLOW）、issue #14 按 A 改写、全量测试、装 dev 版、app 浅深色与终端版验收、汇报 | 收尾 |
+
+## Status
+
+- 2026-12-04：plan 写成，worktree `.claude/worktrees/md-extensions`（分支 `feat/md-extensions`，基于 main 8e02f62）。U1 进行中。
