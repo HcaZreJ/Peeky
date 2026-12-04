@@ -44,7 +44,7 @@ package enum MarkdownRenderer {
     /// brackets/URLs) so headings read naturally in the outline sidebar.
     package static func plainDisplayText(of markup: Markup) -> String {
         if let text = markup as? Text {
-            return text.string
+            return MarkdownInline.displayText(text.string)
         }
         if let inlineCode = markup as? InlineCode {
             return inlineCode.code
@@ -70,7 +70,7 @@ package enum MarkdownRenderer {
     package static func anchorText(of markup: Markup) -> String {
         switch markup {
         case let text as Text:
-            return text.string
+            return MarkdownInline.displayText(text.string)
         case let inlineCode as InlineCode:
             return inlineCode.code
         case is SoftBreak:

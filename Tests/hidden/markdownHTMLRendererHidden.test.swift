@@ -428,4 +428,55 @@ struct Hidden_markdownHTMLRenderer {
         #expect(policy(plain).hasPrefix("'sha256-"))
         #expect(policy(plain) != policy(withDiagrams))
     }
+
+    @Test("提示框只有记号行时只有标题；标题行带格式时取纯文字，标题里的 & 转义")
+    func test_markdownHTMLRenderer_alertEdges() {
+        let bare = MarkdownHTMLRenderer.renderHTML("> [!NOTE]")
+        #expect(bare.hasSuffix("</svg>Note</p></div>"))
+        let formatted = MarkdownHTMLRenderer.renderHTML("> [!TIP] **Bold** a & b\n> body")
+        #expect(formatted.contains("</svg>Bold a &amp; b</p><p>body</p></div>"))
+    }
+
+    @Test("提示框里的多个块、嵌套列表照常渲染")
+    func test_markdownHTMLRenderer_alertBlocks() {
+        let html = MarkdownHTMLRenderer.renderHTML("> [!CAUTION]\n> first\n>\n> - item")
+        #expect(html.contains("</svg>Caution</p><p>first</p><ul><li>item</li></ul></div>"))
+    }
+
+    @Test("[[#标题]] 链到本文标题的锚点")
+    func test_markdownHTMLRenderer_wikiLinkToHeading() {
+        let html = MarkdownHTMLRenderer.renderHTML("# Setup\n\n[[#Setup]]")
+        #expect(html.contains("<a href=\"#setup\">Setup</a>"))
+    }
+
+    @Test("链接文字里的脚注引用只显示上标编号，不再套一层链接")
+    func test_markdownHTMLRenderer_footnoteInsideLink() {
+        let html = MarkdownHTMLRenderer.renderHTML("[see[^a]](https://x.org)\n\n[^a]: A")
+        #expect(html.contains("<a href=\"https://x.org\">see<sup>1</sup></a>"))
+    }
+
+    @Test("脚注最后一块不是段落时，↩ 另起一段")
+    func test_markdownHTMLRenderer_footnoteEndingWithCode() {
+        let html = MarkdownHTMLRenderer.renderHTML("x[^c]\n\n[^c]: Intro\n\n    ```\n    code\n    ```")
+        #expect(html.contains("<li id=\"fn-1\"><p>Intro</p><pre><code>code</code></pre><p><a href=\"#fnref-1\" class=\"data-footnote-backref\" aria-label=\"Back to reference 1\">↩</a></p></li>"))
+    }
+
+    @Test("标题里的脚注引用：锚点按显示出来的编号算")
+    func test_markdownHTMLRenderer_footnoteInHeading() {
+        let result = MarkdownHTMLRenderer.renderWithOutline("# Intro[^a]\n\n[^a]: A")
+        #expect(result.html.hasPrefix("<h1 id=\"intro1\" data-heading-index=\"0\">Intro<sup>"))
+        #expect(result.outline.first?.title == "Intro1")
+    }
+
+    @Test("![[图片]] 是图片；没有定义的脚注原样；没有脚注时没有脚注区")
+    func test_markdownHTMLRenderer_embedsAndUndefinedFootnote() {
+        #expect(MarkdownHTMLRenderer.renderHTML("![[pic.png]]") == "<p><img src=\"pic.png\" alt=\"pic.png\"></p>")
+        let html = MarkdownHTMLRenderer.renderHTML("See [^x].")
+        #expect(html == "<p>See [^x].</p>")
+    }
+
+    @Test("链接文字里的网址不再套链接")
+    func test_markdownHTMLRenderer_noNestedAutolink() {
+        #expect(MarkdownHTMLRenderer.renderHTML("[https://a.com](https://b.com)") == "<p><a href=\"https://b.com\">https://a.com</a></p>")
+    }
 }

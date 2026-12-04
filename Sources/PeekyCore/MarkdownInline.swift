@@ -46,6 +46,19 @@ package enum MarkdownInline {
         return builder.segments
     }
 
+    /// 切段后显示出来的纯文字：脚注引用是编号，链接是显示文字，图片是 alt，emoji 短码是 emoji。
+    /// 标题的锚点与大纲标题都按它算，与页面上看到的一致。
+    package static func displayText(_ text: String) -> String {
+        segments(text).map { segment in
+            switch segment {
+            case let .text(text): text
+            case let .footnoteReference(number, _): String(number)
+            case let .link(_, text): text
+            case let .image(_, alt): alt
+            }
+        }.joined()
+    }
+
     private struct SegmentBuilder {
         var segments: [Segment] = []
 

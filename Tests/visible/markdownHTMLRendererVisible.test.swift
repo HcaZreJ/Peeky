@@ -223,4 +223,39 @@ struct Visible_markdownHTMLRenderer {
         #expect(doc.contains("img-src peeky-file: data: https: http:"))
         #expect(!doc.contains("script-src 'unsafe-inline'"))
     }
+
+    @Test("脚注：正文里是上标编号链到文末，同一脚注第二处引用另有 id；文末列表每条带 ↩ 链回各处引用，裸网址可点")
+    func test_markdownHTMLRenderer_footnotes() {
+        let html = MarkdownHTMLRenderer.renderHTML("Claim.[^a] Again[^a]\n\n[^a]: Source https://x.gov")
+        #expect(html.contains("<sup><a href=\"#fn-1\" id=\"fnref-1\" data-footnote-ref aria-describedby=\"footnote-label\">1</a></sup>"))
+        #expect(html.contains("<sup><a href=\"#fn-1\" id=\"fnref-1-2\" data-footnote-ref aria-describedby=\"footnote-label\">1</a></sup>"))
+        #expect(html.contains("<section class=\"footnotes\" data-footnotes><h2 id=\"footnote-label\" class=\"sr-only\">Footnotes</h2><ol><li id=\"fn-1\">"))
+        #expect(html.contains("<p>Source <a href=\"https://x.gov\">https://x.gov</a> <a href=\"#fnref-1\" class=\"data-footnote-backref\" aria-label=\"Back to reference 1\">↩</a> <a href=\"#fnref-1-2\" class=\"data-footnote-backref\" aria-label=\"Back to reference 1-2\">↩<sup>2</sup></a></p>"))
+        #expect(!html.contains("[^a]"))
+    }
+
+    @Test("提示框：> [!WARNING] 画成 GitHub 的提示框（图标加标题），记号行不显示；::: 容器同样，标题可自定")
+    func test_markdownHTMLRenderer_alerts() {
+        let warning = MarkdownHTMLRenderer.renderHTML("> [!WARNING]\n> Be careful.")
+        #expect(warning.hasPrefix("<div class=\"markdown-alert markdown-alert-warning\"><p class=\"markdown-alert-title\"><svg class=\"octicon octicon-alert mr-2\""))
+        #expect(warning.contains("</svg>Warning</p><p>Be careful.</p></div>"))
+        #expect(!warning.contains("[!WARNING]"))
+        let tip = MarkdownHTMLRenderer.renderHTML(":::tip Pro move\nUse it.\n:::")
+        #expect(tip.contains("markdown-alert-tip"))
+        #expect(tip.contains("</svg>Pro move</p><p>Use it.</p></div>"))
+        #expect(MarkdownHTMLRenderer.renderHTML("> just a quote") == "<blockquote><p>just a quote</p></blockquote>")
+    }
+
+    @Test("[[ ]] 链接与 emoji 短码")
+    func test_markdownHTMLRenderer_wikiLinksAndEmoji() {
+        let html = MarkdownHTMLRenderer.renderHTML("See [[my note|notes]] :rocket:")
+        #expect(html == "<p>See <a href=\"my%20note.md\">notes</a> 🚀</p>")
+    }
+
+    @Test("标题里的 emoji 短码：大纲显示 emoji，锚点按 GitHub 规则去掉 emoji")
+    func test_markdownHTMLRenderer_emojiInHeading() {
+        let result = MarkdownHTMLRenderer.renderWithOutline("# Launch :rocket:")
+        #expect(result.outline.first?.title == "Launch 🚀")
+        #expect(result.html == "<h1 id=\"launch-\" data-heading-index=\"0\">Launch 🚀</h1>")
+    }
 }
