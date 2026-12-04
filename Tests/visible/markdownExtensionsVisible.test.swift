@@ -5,10 +5,16 @@ import Testing
 //
 // 解析前的预处理，行数不变：脚注定义从正文里抽出（原来的行变空行），正文里有定义的脚注引用换成记号，
 // 编号按第一次被引用的先后；没被引用的定义丢掉，没有定义的引用原样。`:::tip 标题` 容器改写成
-// `> [!TIP] 标题` 提示框。代码块、行内代码、反斜杠转义里的写法不动。
+// `> [!TIP] 标题` 提示框。公式（`$…$`、`` $`…`$ ``、`\\(…\\)` 行内；`$$…$$`、独占一行的 `\\[…\\]` 独立成块，可跨行）换成记号，
+// 公式原文原样保存；美元符号按 Pandoc 规则认（开头 `$` 后不是空白，结尾 `$` 前不是空白、后面不紧跟数字）。
+// 代码块、行内代码、反斜杠转义里的写法不动。
 
 private func token(_ number: Int, _ occurrence: Int) -> String {
     MarkdownExtensions.footnoteToken(number: number, occurrence: occurrence)
+}
+
+private func math(_ tex: String, display: Bool = false) -> String {
+    MarkdownExtensions.mathToken(tex, display: display)
 }
 
 @Suite("Visible_markdownExtensions")
@@ -65,5 +71,33 @@ struct Visible_markdownExtensions {
     func test_markdownExtensions_nestedContainersAndCode() {
         let source = "::::note\nouter\n:::danger\ninner\n:::\n```\n:::\n```\n::::"
         #expect(MarkdownExtensions.preprocess(source).body == "> [!NOTE]\n> outer\n> > [!DANGER]\n> > inner\n> \n> ```\n> :::\n> ```\n")
+    }
+
+    @Test("行内公式三种写法换成记号，公式里的 * 与 _ 原样保存")
+    func test_markdownExtensions_inlineMath() {
+        #expect(MarkdownExtensions.preprocess("a $x^2$ b").body == "a \(math("x^2")) b")
+        #expect(MarkdownExtensions.preprocess("\\(a_1 * b_2\\)").body == math("a_1 * b_2"))
+        #expect(MarkdownExtensions.preprocess("$`y < z`$").body == math("y < z"))
+    }
+
+    @Test("独立公式：单行的 $$…$$ 与 \\[…\\]；跨行的记号放在第一行，其余行变空行")
+    func test_markdownExtensions_displayMath() {
+        #expect(MarkdownExtensions.preprocess("$$E=mc^2$$").body == math("E=mc^2", display: true))
+        #expect(MarkdownExtensions.preprocess("\\[x^2\\]").body == math("x^2", display: true))
+        #expect(MarkdownExtensions.preprocess("$$\na = 1\nb = 2\n$$\nafter").body == math("a = 1\nb = 2", display: true) + "\n\n\n\nafter")
+    }
+
+    @Test("钱数不是公式；转义的 \\$、行内代码与 ```math 代码块原样")
+    func test_markdownExtensions_notMath() {
+        #expect(MarkdownExtensions.preprocess("costs $5 and $10").body == "costs $5 and $10")
+        #expect(MarkdownExtensions.preprocess("\\$x$ and `$y$`").body == "\\$x$ and `$y$`")
+        #expect(MarkdownExtensions.preprocess("```math\nx^2\n```").body == "```math\nx^2\n```")
+    }
+
+    @Test("记号还原成原文写法（缩进代码块、HTML 块里用）：脚注写回标签，公式写回美元符号")
+    func test_markdownExtensions_restoringTokens() {
+        let result = MarkdownExtensions.preprocess("a[^Note] $x$\n\n[^Note]: N")
+        #expect(MarkdownExtensions.restoringTokens(result.body, footnotes: result.footnotes) == "a[^Note] $x$\n\n")
+        #expect(MarkdownExtensions.restoringTokens(math("y", display: true), footnotes: []) == "$$y$$")
     }
 }

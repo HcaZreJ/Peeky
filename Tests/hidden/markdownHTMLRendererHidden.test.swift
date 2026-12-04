@@ -479,4 +479,17 @@ struct Hidden_markdownHTMLRenderer {
     func test_markdownHTMLRenderer_noNestedAutolink() {
         #expect(MarkdownHTMLRenderer.renderHTML("[https://a.com](https://b.com)") == "<p><a href=\"https://b.com\">https://a.com</a></p>")
     }
+
+    @Test("缩进代码块与 HTML 块里的记号还原成原文")
+    func test_markdownHTMLRenderer_restoresTokensInRawBlocks() {
+        #expect(MarkdownHTMLRenderer.renderHTML("    echo $HOME/$USER") == "<pre><code>echo $HOME/$USER</code></pre>")
+        #expect(MarkdownHTMLRenderer.renderHTML("a[^n]\n\n<div>$x$ [^n]</div>\n\n[^n]: N").contains("<div>$x$ [^n]</div>"))
+    }
+
+    @Test("脚注内容里的公式也画，也算 hasMath")
+    func test_markdownHTMLRenderer_mathInFootnote() {
+        let result = MarkdownHTMLRenderer.renderWithOutline("a[^m]\n\n[^m]: $\\pi$")
+        #expect(result.html.contains("<span class=\"peeky-math\">\\pi</span>"))
+        #expect(result.hasMath)
+    }
 }

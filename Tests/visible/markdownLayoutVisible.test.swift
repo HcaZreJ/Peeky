@@ -153,4 +153,12 @@ struct Visible_markdownLayout {
         let source = "x[^c]\n\n[^c]: Intro\n\n    ```py\n    print(1)\n    ```\n\n:::tip\n```sh\nls\n```\n:::"
         #expect(MarkdownLayout.codeBlocks(in: source).map(\.code) == ["ls", "print(1)"])
     }
+
+    @Test("公式：行内的转成 Unicode 文字；缩进代码块里的记号还原成原文")
+    func math() {
+        let laid = rows("Area $\\pi r^2$ here")
+        #expect(text(laid[0]).trimmingCharacters(in: .whitespaces) == "Area π r² here")
+        #expect(rows("    echo $HOME/$USER").contains { text($0).contains("echo $HOME/$USER") })
+        #expect(MarkdownLayout.codeBlocks(in: "    echo $HOME/$USER").map(\.code) == ["echo $HOME/$USER"])
+    }
 }

@@ -7,8 +7,15 @@ import Foundation
 ///   没被引用的定义丢掉，没有定义的引用原样。不抽出的话，swift-markdown 会把定义当成链接定义吃掉。
 /// - `:::tip 标题` … `:::` 容器改写成 `> [!TIP] 标题` 提示框（冒号更多的外层可以套住里层）；
 ///   类型认不出（`MarkdownAlert.kind(forName:)` 为 nil）的不改写。
+/// - 公式换成记号（`mathToken`，公式原文编码在记号里，swift-markdown 不会动里面的 `*`、`_`、`\`）：
+///   行内的 `$…$`、`` $`…`$ ``、`\(…\)`，独立的 `$$…$$`、`\[…\]`。`\[…\]` 只在独占一行或跨行时算公式
+///   （夹在文字里的是转义的方括号）；独立公式跨行时行首是分隔符、中间没有空行，记号放在第一行，其余行只留
+///   引用块与缩进前缀。美元符号按 Pandoc 规则认：开头 `$` 后面不是空白，结尾 `$` 是开头之后第一个没转义的
+///   `$`，前面不是空白、后面不紧跟数字；另外公式不以 `)` `.` `,` `:` 等开头、不以 `(` `,` `:` 等结尾、
+///   里面没有反引号（挡住 `($)` 表头、`$B:$E` 引用、shell 变量）。` ```math ` 代码块不改写，由渲染器当公式画。
 ///
-/// 围栏代码块（``` 与 ~~~）、行内代码、反斜杠转义里的写法不动。
+/// 围栏代码块（``` 与 ~~~）、行内代码、反斜杠转义里的写法不动；公式还跳过链接地址、HTML 标签与尖括号网址。
+/// 记号漏进缩进代码块、HTML 块这类原样输出的地方时，渲染器用 `restoringTokens` 还原。
 package enum MarkdownExtensions {
     package struct Footnote: Equatable, Sendable {
         /// 编号（1 起算，按第一次被引用的先后）
@@ -47,11 +54,89 @@ package enum MarkdownExtensions {
         "\(tokenStart)f\(number).\(occurrence)\(tokenEnd)"
     }
 
+    /// 公式记号：`m`（行内）或 `M`（独立成块）后面跟公式原文 UTF-8 的十六进制。
+    package static func mathToken(_ tex: String, display: Bool) -> String {
+        var token = String(tokenStart)
+        token.append(display ? "M" : "m")
+        token.reserveCapacity(tex.utf8.count * 2 + 3)
+        for byte in tex.utf8 {
+            token.append(hexDigits[Int(byte >> 4)])
+            token.append(hexDigits[Int(byte & 0x0F)])
+        }
+        token.append(tokenEnd)
+        return token
+    }
+
+    private static let hexDigits: [Character] = Array("0123456789abcdef")
+
+    package enum Token: Equatable, Sendable {
+        case footnote(number: Int, occurrence: Int)
+        case math(tex: String, display: Bool)
+    }
+
+    /// `characters[start]` 是 `tokenStart` 时，读出这个记号与它之后的位置；不是合法记号时 nil。
+    package static func token(in characters: [Character], at start: Int) -> (Token, end: Int)? {
+        guard characters[start] == tokenStart,
+              let close = characters[(start + 1)...].firstIndex(of: tokenEnd), close > start + 1
+        else { return nil }
+        let body = characters[(start + 1)..<close]
+        switch body.first {
+        case "f":
+            let numbers = String(body.dropFirst()).split(separator: ".").compactMap { Int($0) }
+            guard numbers.count == 2 else { return nil }
+            return (.footnote(number: numbers[0], occurrence: numbers[1]), close + 1)
+        case "m", "M":
+            guard let tex = decodedHex(body.dropFirst()) else { return nil }
+            return (.math(tex: tex, display: body.first == "M"), close + 1)
+        default:
+            return nil
+        }
+    }
+
+    private static func decodedHex(_ digits: ArraySlice<Character>) -> String? {
+        guard digits.count % 2 == 0 else { return nil }
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(digits.count / 2)
+        var index = digits.startIndex
+        while index < digits.endIndex {
+            guard let high = digits[index].hexDigitValue, let low = digits[index + 1].hexDigitValue else { return nil }
+            bytes.append(UInt8(high << 4 | low))
+            index += 2
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    /// 记号还原成原文写法：脚注引用写回 `[^标签]`，公式写回 `$…$` / `$$…$$`。缩进代码块、HTML 块这类
+    /// 原样输出的内容用它，免得私用区字符露出来。
+    package static func restoringTokens(_ text: String, footnotes: [Footnote]) -> String {
+        guard text.contains(tokenStart) else { return text }
+        let labels = Dictionary(footnotes.map { ($0.number, $0.label) }, uniquingKeysWith: { first, _ in first })
+        let characters = Array(text)
+        var result = ""
+        var index = 0
+        while index < characters.count {
+            guard let (token, end) = token(in: characters, at: index) else {
+                result.append(characters[index])
+                index += 1
+                continue
+            }
+            switch token {
+            case let .footnote(number, _):
+                result += "[^\(labels[number] ?? String(number))]"
+            case let .math(tex, display):
+                result += display ? "$$\(tex)$$" : "$\(tex)$"
+            }
+            index = end
+        }
+        return result
+    }
+
     package static func preprocess(_ markdown: String) -> Result {
         var lines = markdown.components(separatedBy: "\n")
         let isCode = fencedCodeFlags(lines)
         let definitions = extractDefinitions(&lines, isCode: isCode)
         lines = rewriteContainers(lines, isCode: isCode)
+        tokenizeMath(&lines, isCode: isCode)
 
         var numbering = FootnoteNumbering(labels: Set(definitions.keys))
         for index in lines.indices where !isCode[index] {
@@ -64,6 +149,7 @@ package enum MarkdownExtensions {
             if let definition = definitions[key] {
                 var contentLines = definition.markdown.components(separatedBy: "\n")
                 let contentIsCode = fencedCodeFlags(contentLines)
+                tokenizeMath(&contentLines, isCode: contentIsCode)
                 for index in contentLines.indices where !contentIsCode[index] {
                     contentLines[index] = numbering.tokenize(contentLines[index])
                 }
@@ -173,7 +259,7 @@ package enum MarkdownExtensions {
         return definitions
     }
 
-    private static func withoutCarriageReturn(_ line: String) -> String {
+    static func withoutCarriageReturn(_ line: String) -> String {
         line.hasSuffix("\r") ? String(line.dropLast()) : line
     }
 

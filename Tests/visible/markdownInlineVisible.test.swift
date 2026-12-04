@@ -57,4 +57,11 @@ struct Visible_markdownInline {
     func test_markdownInline_insideLink() {
         #expect(MarkdownInline.segments("[[x]] https://a.com :rocket:", linksAllowed: false) == [.text("[[x]] https://a.com 🚀")])
     }
+
+    @Test("公式记号变成公式段；纯文字里公式按 Unicode 写")
+    func test_markdownInline_math() {
+        let text = "E " + MarkdownExtensions.mathToken("x^2", display: false) + " and " + MarkdownExtensions.mathToken("\\alpha", display: true)
+        #expect(MarkdownInline.segments(text) == [.text("E "), .math(tex: "x^2", display: false), .text(" and "), .math(tex: "\\alpha", display: true)])
+        #expect(MarkdownInline.displayText(text) == "E x² and α")
+    }
 }

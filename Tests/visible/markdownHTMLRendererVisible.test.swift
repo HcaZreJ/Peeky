@@ -258,4 +258,13 @@ struct Visible_markdownHTMLRenderer {
         #expect(result.outline.first?.title == "Launch 🚀")
         #expect(result.html == "<h1 id=\"launch-\" data-heading-index=\"0\">Launch 🚀</h1>")
     }
+
+    @Test("公式：行内与独立的画成带 class 的元素，原文转义后放在里面；```math 代码块是独立公式；含公式时 hasMath")
+    func test_markdownHTMLRenderer_math() {
+        #expect(MarkdownHTMLRenderer.renderHTML("a $x<y$ b") == "<p>a <span class=\"peeky-math\">x&lt;y</span> b</p>")
+        #expect(MarkdownHTMLRenderer.renderHTML("$$\\sum_i a_i$$") == "<p><span class=\"peeky-math peeky-math-display\">\\sum_i a_i</span></p>")
+        #expect(MarkdownHTMLRenderer.renderHTML("```math\nE=mc^2\n```") == "<div class=\"peeky-math peeky-math-display\">E=mc^2</div>")
+        #expect(MarkdownHTMLRenderer.renderWithOutline("$x$").hasMath)
+        #expect(!MarkdownHTMLRenderer.renderWithOutline("costs $5").hasMath)
+    }
 }

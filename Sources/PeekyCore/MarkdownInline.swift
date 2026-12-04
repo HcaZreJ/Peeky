@@ -2,7 +2,7 @@ import Foundation
 
 /// 文字节点切段，app 与终端版共用（swift-markdown 把相邻文字合成一个节点交出来，这里再切）：
 ///
-/// - 预处理留下的脚注记号（`MarkdownExtensions.footnoteToken`）→ 脚注引用；
+/// - 预处理留下的记号 → 脚注引用（`MarkdownExtensions.footnoteToken`）、公式（`mathToken`）；
 /// - `[[名字]]`、`[[名字|显示文字]]`、`[[名字#标题]]` → 链到同目录 `名字.md` 的链接（名字自带扩展名时不加
 ///   `.md`，`[[#标题]]` 链到本文），`![[图片.png]]` → 图片（嵌入的不是图片时当链接）；
 /// - 裸网址（`http://`、`https://`、`www.`）与邮箱 → 链接。网址前面须是开头、空白或非 ASCII 字母数字，
@@ -17,6 +17,8 @@ package enum MarkdownInline {
         /// 链接：`destination` 是可以直接写进链接的地址（路径与 `#` 后面的部分已按百分号编码）
         case link(destination: String, text: String)
         case image(source: String, alt: String)
+        /// 公式：`tex` 是公式原文，`display` 时独立成块
+        case math(tex: String, display: Bool)
     }
 
     package static func segments(_ text: String, linksAllowed: Bool = true) -> [Segment] {
@@ -46,7 +48,8 @@ package enum MarkdownInline {
         return builder.segments
     }
 
-    /// 切段后显示出来的纯文字：脚注引用是编号，链接是显示文字，图片是 alt，emoji 短码是 emoji。
+    /// 切段后显示出来的纯文字：脚注引用是编号，链接是显示文字，图片是 alt，emoji 短码是 emoji，
+    /// 公式转成 Unicode 文字（`LaTeXText`）。
     /// 标题的锚点与大纲标题都按它算，与页面上看到的一致。
     package static func displayText(_ text: String) -> String {
         segments(text).map { segment in
@@ -55,6 +58,7 @@ package enum MarkdownInline {
             case let .footnoteReference(number, _): String(number)
             case let .link(_, text): text
             case let .image(_, alt): alt
+            case let .math(tex, _): LaTeXText.unicode(tex)
             }
         }.joined()
     }
@@ -82,12 +86,13 @@ package enum MarkdownInline {
     // MARK: - 记号
 
     private static func token(_ characters: [Character], at start: Int) -> (Segment, Int)? {
-        guard let close = characters[start...].firstIndex(of: MarkdownExtensions.tokenEnd) else { return nil }
-        let body = String(characters[(start + 1)..<close])
-        guard body.hasPrefix("f") else { return nil }
-        let numbers = body.dropFirst().split(separator: ".").compactMap { Int($0) }
-        guard numbers.count == 2 else { return nil }
-        return (.footnoteReference(number: numbers[0], occurrence: numbers[1]), close + 1)
+        guard let (token, end) = MarkdownExtensions.token(in: characters, at: start) else { return nil }
+        switch token {
+        case let .footnote(number, occurrence):
+            return (.footnoteReference(number: number, occurrence: occurrence), end)
+        case let .math(tex, display):
+            return (.math(tex: tex, display: display), end)
+        }
     }
 
     // MARK: - 链接

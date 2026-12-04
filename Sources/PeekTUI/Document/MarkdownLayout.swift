@@ -219,6 +219,7 @@ package enum MarkdownLayout {
             }
         }
         let prepared = MarkdownExtensions.preprocess(body)
+        builder.footnotes = prepared.footnotes
         let document = Document(parsing: prepared.body, options: [.disableSmartOpts])
         let bodyLines = builder.blocks(Array(document.children), width: contentWidth)
             + builder.footnoteSection(prepared.footnotes, width: contentWidth, bodyOffset: bodyOffset)
@@ -297,7 +298,8 @@ package enum MarkdownLayout {
         var result: [MarkdownCodeBlock] = []
         func visit(_ markup: Markup) {
             if let code = markup as? CodeBlock {
-                result.append(MarkdownCodeBlock(index: result.count, code: trimmedCode(code.code), language: code.language))
+                let text = MarkdownExtensions.restoringTokens(trimmedCode(code.code), footnotes: prepared.footnotes)
+                result.append(MarkdownCodeBlock(index: result.count, code: text, language: code.language))
                 return
             }
             for child in markup.children { visit(child) }
@@ -385,6 +387,8 @@ package enum MarkdownLayout {
         var imageSources: [String] = []
         /// 遇到的 mermaid 代码块（按键不重复）
         var diagramSources: [MarkdownDiagramSource] = []
+        /// 预处理抽出的脚注（原样显示的块里还原记号时查标签）
+        var footnotes: [MarkdownExtensions.Footnote] = []
 
         init(theme: MarkdownTheme, codeTokens: [Int: [[HighlightedToken]]], lineOffset: Int) {
             self.theme = theme
@@ -394,6 +398,11 @@ package enum MarkdownLayout {
 
         func sourceLine(_ markup: Markup) -> Int {
             (markup.range?.lowerBound.line ?? 1) - 1 + lineOffset
+        }
+
+        /// 原样显示的内容（缩进代码块、HTML）里的预处理记号还原成原文。
+        func restored(_ text: String) -> String {
+            MarkdownExtensions.restoringTokens(text, footnotes: footnotes)
         }
 
         /// `tight` 时子块之间不空行（列表项内部：段落后紧跟嵌套列表，与 GitHub 一致）。
@@ -440,7 +449,7 @@ package enum MarkdownLayout {
         /// 整块 HTML 转成文字（`HTMLText`）：摘要行前加 ▸ 并加粗，标题行强调色加粗，图片行像 Markdown 图片一样
         /// 显示 `[图片] alt`；每行按宽度折行，记着自己在源文件的行号。
         func htmlBlock(_ html: HTMLBlock, width: Int, sourceLine line: Int) -> [Line] {
-            HTMLText.blockLines(html.rawHTML).flatMap { htmlLine -> [Line] in
+            HTMLText.blockLines(restored(html.rawHTML)).flatMap { htmlLine -> [Line] in
                 var text = htmlLine.text
                 var style = CellStyle.plain
                 var target: String?
@@ -821,7 +830,7 @@ package enum MarkdownLayout {
             if let lines = diagramLines(code, width: width, sourceLine: firstLine) { return lines }
             let fill = LineFill(column: 0, style: CellStyle(background: theme.codeBlockBackground), toEdge: false)
             let tokens = theme.highlightsCode ? codeTokens[index] : nil
-            let sourceLines = MarkdownLayout.trimmedCode(code.code).split(separator: "\n", omittingEmptySubsequences: false)
+            let sourceLines = restored(MarkdownLayout.trimmedCode(code.code)).split(separator: "\n", omittingEmptySubsequences: false)
             var lines: [Line] = []
             for (offset, text) in sourceLines.enumerated() {
                 let spans: [StyledSpan]
@@ -986,7 +995,7 @@ package enum MarkdownLayout {
             case is LineBreak:
                 return [.lineBreak]
             case let html as InlineHTML:
-                switch HTMLText.inlineTag(html.rawHTML) {
+                switch HTMLText.inlineTag(restored(html.rawHTML)) {
                 case .lineBreak:
                     return [.lineBreak]
                 case .hidden:
@@ -1003,7 +1012,7 @@ package enum MarkdownLayout {
         }
 
         /// 文字按 `MarkdownInline` 切段：脚注引用是链到文末的 `[n]`（链接文字里的只留编号），`[[ ]]` 与裸网址
-        /// 是链接，`![[图片]]` 显示 `[图片] 名字`，emoji 短码换成 emoji。
+        /// 是链接，`![[图片]]` 显示 `[图片] 名字`，emoji 短码换成 emoji，公式转成 Unicode 文字（`LaTeXText`）。
         func textPieces(_ text: String, style: CellStyle, target: String?) -> [InlinePiece] {
             var pieces: [InlinePiece] = []
             for segment in MarkdownInline.segments(text, linksAllowed: target == nil) {
@@ -1029,6 +1038,8 @@ package enum MarkdownLayout {
                     imageStyle.foreground = theme.muted
                     imageStyle.link = Self.resolvedLink(source)
                     pieces.append(.text(StyledSpan(text: "[图片] " + alt, style: imageStyle, target: source)))
+                case let .math(tex, _):
+                    pieces.append(.text(StyledSpan(text: LaTeXText.unicode(tex), style: style, target: target)))
                 }
             }
             return pieces

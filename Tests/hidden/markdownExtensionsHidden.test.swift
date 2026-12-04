@@ -7,6 +7,10 @@ private func token(_ number: Int, _ occurrence: Int) -> String {
     MarkdownExtensions.footnoteToken(number: number, occurrence: occurrence)
 }
 
+private func math(_ tex: String, display: Bool = false) -> String {
+    MarkdownExtensions.mathToken(tex, display: display)
+}
+
 @Suite("Hidden_markdownExtensions")
 struct Hidden_markdownExtensions {
     @Test("Windows 换行：行数不变，定义内容不带回车")
@@ -54,5 +58,74 @@ struct Hidden_markdownExtensions {
         #expect(MarkdownExtensions.preprocess("::::tip\n:::\nx\n::::").body == "> [!TIP]\n> :::\n> x\n")
         #expect(MarkdownExtensions.preprocess(":::details Click\nx\n:::").body == ":::details Click\nx\n:::")
         #expect(MarkdownExtensions.preprocess(":::note\nopen").body == "> [!NOTE]\n> open")
+    }
+
+    @Test("美元符号边界：结尾紧跟数字、结尾前是空白、开头后是空白的都不是公式")
+    func test_markdownExtensions_dollarRules() {
+        #expect(MarkdownExtensions.preprocess("$x$5").body == "$x$5")
+        #expect(MarkdownExtensions.preprocess("$x $").body == "$x $")
+        #expect(MarkdownExtensions.preprocess("$ x$").body == "$ x$")
+        #expect(MarkdownExtensions.preprocess("$5/$6").body == "$5/$6")
+    }
+
+    @Test("常见的非公式写法原样：表头 ($)、Excel 绝对引用、shell 变量、文字里当钱用的 $$、行内代码里的 $、转义的方括号")
+    func test_markdownExtensions_notMathInProse() {
+        let samples = [
+            "Payment ($) and Cost ($) per row",
+            "Select $B:$E then =SUM($B$2,$C$3)",
+            "export PATH=$CUDA_HOME/bin:$PATH and $(uname)-$(arch)",
+            "Total sales $$ of ongoing, sales $$ of discontinued",
+            "Config/$schema: keep `$schema` intact",
+            "Tokens \\[SEP\\] and \\[NOTICE\\] stay",
+            "\\[抖音运营攻略（详）\\.pdf\\]",
+            "Rename '$ARGUMENTS' to '$NAME' and \"$X.XX\" or \"~$Y\"",
+            "变量 $SUITE_NAME、$RUN_ID 都要设，颜色 $ink/$faint",
+            "| Pricing | $$$$ | $$$ | Free-$$ |",
+            "\\(a\\) the topic sentence comes first",
+            "Regex \"lm_head\\(\", \"layers\\.2[0-9]+\\)\" matches",
+        ]
+        for sample in samples {
+            #expect(MarkdownExtensions.preprocess(sample).body == sample)
+        }
+        #expect(MarkdownExtensions.preprocess("  $$ E = mc^2 $$  ").body == "  " + math("E = mc^2", display: true))
+        #expect(MarkdownExtensions.preprocess("where \\(x\\) is $\\theta^*$ or $x^-$").body
+            == "where \(math("x")) is \(math("\\theta^*")) or \(math("x^-"))")
+    }
+
+    @Test("引用块里跨行的独立公式：公式行去掉 > 前缀，其余行留下前缀")
+    func test_markdownExtensions_displayMathInQuote() {
+        #expect(MarkdownExtensions.preprocess("> $$\n> x\n> $$").body == "> \(math("x", display: true))\n> \n> ")
+    }
+
+    @Test("没闭合的 $$ 原样；转义的反斜杠后面的括号不是公式")
+    func test_markdownExtensions_unclosedAndEscaped() {
+        #expect(MarkdownExtensions.preprocess("$$\nx").body == "$$\nx")
+        #expect(MarkdownExtensions.preprocess("\\\\(a\\\\)").body == "\\\\(a\\\\)")
+    }
+
+    @Test("脚注内容里的公式也换成记号")
+    func test_markdownExtensions_mathInFootnote() {
+        let result = MarkdownExtensions.preprocess("a[^m]\n\n[^m]: Value $\\pi$.")
+        #expect(result.footnotes.first?.markdown == "Value \(math("\\pi")).")
+    }
+
+    @Test("同一行里公式与脚注引用都换；公式里的 [^x] 不当脚注")
+    func test_markdownExtensions_mathAndFootnotes() {
+        let result = MarkdownExtensions.preprocess("$a[^x]$ b[^x]\n\n[^x]: X")
+        #expect(result.body == "\(math("a[^x]")) b\(token(1, 1))\n\n")
+    }
+
+    @Test("链接地址、HTML 标签、尖括号网址里的 $ 不当公式；链接文字里的照认")
+    func test_markdownExtensions_mathSkipsLinksAndTags() {
+        let source = "[a](http://x.com/$a$b) <span title=\"$y$z\"> <http://x.com/$c$d>"
+        #expect(MarkdownExtensions.preprocess(source).body == source)
+        #expect(MarkdownExtensions.preprocess("[$x$](u)").body == "[\(math("x"))](u)")
+    }
+
+    @Test("跨行独立公式：列表项里的、分隔符同一行带公式的；中间有空行的不算")
+    func test_markdownExtensions_displayMathVariants() {
+        #expect(MarkdownExtensions.preprocess("- $$\n  x\n  $$").body == "- \(math("x", display: true))\n  \n  ")
+        #expect(MarkdownExtensions.preprocess("$$ a\nb $$").body == math("a\nb", display: true) + "\n")
+        #expect(MarkdownExtensions.preprocess("$$\nx\n\ny\n$$").body == "$$\nx\n\ny\n$$")
     }
 }
