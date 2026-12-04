@@ -12,13 +12,15 @@ Peeky 是 macOS 上的原生只读文件查看器，面向从终端触发的开�
 | 文件树与磁盘保持同步：FSEvents 监听树根，已展开目录的内容一变就地重列、最前 tab 的文件内容一变就地重读（留在原阅读位置）；展开某目录、⌘R（View 菜单 Refresh from Disk）同样触发对账。刷新范围收窄到「此刻看得见的东西」——没展开的目录与后台 tab 的文件走惰性，各自在展开时 / 切过去时才对账 | ✅ |
 | 侧栏三个 tab（Open / Files / Contents）单选切换；Markdown 无大纲时 Contents 置灰回退 Files；选择通过 UserDefaults 持久化 | ✅ |
 | `peek` shell 包装（`bin/peek`），`build-app.sh --install` 一并部署到 `~/Applications` 与 `~/.local/bin` | ✅ |
-| Markdown：swift-markdown 解析为 HTML（`MarkdownHTMLRenderer`），WKWebView 用 github-markdown.css 渲染；支持表格、任务列表、嵌套引用、围栏代码块、标题分隔线等 GFM 特性；侧栏大纲支持点击跳转；正文链接点击交系统默认浏览器/程序打开（文档内锚点留在页内），预览停留在当前文档；` ```mermaid ` 代码块画成图（mermaid.js 11.17.2，只在文档含图时加载；跟随系统明暗、切换时重画；语法错误时保留源码并写出原因）；代码块内语法高亮跟踪于 issue #16 | ✅ |
+| Markdown：swift-markdown 解析为 HTML（`MarkdownHTMLRenderer`），WKWebView 用 github-markdown.css 渲染；支持 GitHub 风格的 Markdown（GFM），包括表格、任务列表、嵌套引用、围栏代码块、标题和分隔线；侧栏大纲支持点击跳转；标题锚点按 GitHub 的规则生成，`[见第二节](#第二节)` 这类页内链接可以跳转到对应标题；正文里的本机图片（相对路径、绝对路径、`file://`）直接显示；点击指向本机文本文件（含 `.md`）的链接时，Peeky 打开文件，链接带有 `#标题` 时再跳转到对应标题；目录、其他本机文件和网址由系统默认程序打开，当前预览继续显示原文件；` ```mermaid ` 代码块画成图（mermaid.js 11.17.2，只在文档含图时加载；图随系统切换浅色或深色外观，并在外观切换后重新绘制；语法错误时保留源码并写出原因）；代码块内语法高亮的开发进展见 issue #16 | ✅ |
 | JSON / JSONL：缩进格式化 + 词法高亮（键 / 字符串 / 数字 / bool / null / 标点）+ ⌘C 选中复制；可视区惰性上色（`NSLayoutManager` 临时属性，只处理屏幕可见行），大文件不阻塞；跟随系统明暗；JSONL 解析失败的行以红色标注 | ✅ |
 | JSON / JSONL 交互：gutter 折叠三角（对象和数组点击折叠/展开，行号连续）、折叠占位符 `⟷`、缩进虚线导轨、底部状态栏（行、列、选中字符数、文件大小，坐标以源文件为准）、双击选中整个 element、折叠状态下复制展开为完整 JSON；折叠映射与坐标计算是纯函数模块（`JSONFoldMap` / `JSONFoldComposer`），配色新增 7 个语义 token 到 `PeekyTheme` | ✅ |
 | JSON / JSONL 节点路径：光标所在行的 jq 路径常驻显示在底部状态栏（超 60 字符中段省略），选区浮动 "jq path" chip 一键复制——点击复制 jq 表达式（`.users[0].user.phone`，可直接 `jq '<粘贴>' file.json`），⌥ 点击复制点分形态（`users.0.user.phone`）；逐行路径索引是纯函数模块 `JSONPathMap`（父指针树，避免逐行物化路径数组），仅在 JSON 结构解析成功时建立，语法错误的文件不显示推测路径 | ✅ |
 | 源码语法高亮：JavaScriptCore + shiki，VS Code Dark Modern 主题，覆盖 16 个扩展名（py / ts / js / mjs / cjs / json / yaml / yml / toml / sh / bash / zsh / swift / ini / conf / config）；流式分块高亮 + 启动预热；超过 1.5M UTF-16 字符时回退为等宽原文 | ✅ |
 | 行号 gutter（`NSRulerView`，只渲染可视区；软换行的续行不编号）；全文可选中 ⌘C | ✅ |
-| 文件内查找（⌘F）：Edit ▸ Find 子菜单（Find… ⌘F / Find Next ⌘G / Find Previous ⇧⌘G / Use Selection for Find ⌘E）；内容区顶部展开查找栏（搜索框、计数「3 of 12」/「No matches」、上一个 / 下一个、Done），边打字边查，全部匹配一色、当前匹配另一色，当前匹配滚到视野上三分之一处；Enter / ⇧Enter 前后跳、首尾循环，Esc / Done 收起后当前匹配留成选中文字。不分大小写；搜索词里的空格匹配正文任意一段空白（Markdown 软换行照样搜得到）；Markdown 只查页面上看得见的文字（Mermaid 图藏起来的源码不算）；JSON 折叠起来的部分不参与查找。带着上次的搜索词重开查找栏时只画高亮不滚动，第一次 Enter 先到当前匹配；搜索词与其它 app 共用系统查找剪贴板。超过 200 万字符的文档放后台查，最多记 10 万处 | ✅ |
+| Markdown 扩展写法（app 与终端版用同一套识别规则）：GitHub 支持的脚注 `[^x]`（正文显示可点击的上标编号，文末列出脚注内容；点击每条脚注末尾的 ↩ 可返回正文中的引用位置）、提示框 `> [!NOTE]`、`[!TIP]`、`[!IMPORTANT]`、`[!WARNING]`、`[!CAUTION]` 五种、emoji 短码 `:rocket:`、裸网址（正文里没用 `[文字](网址)` 包起来的网址）与邮箱自动成链接、数学公式（`$…$`、`$$…$$`、` ```math `）；另外支持三种 GitHub 不支持、本机文档常见的写法：`\(…\)` / `\[…\]` 公式、`[[名字]]` 双中括号链接（打开同目录的 `名字.md`，`![[图.png]]` 显示图片）、`:::tip 标题` … `:::` 冒号提示框（`tip` 处可填写上述五种提示框的类型名称，也支持笔记软件 Obsidian 使用的提示框类型别名，例如 `info` 对应 NOTE，`danger` 对应 CAUTION）。app 里的公式用 KaTeX 0.19.1 排版，只在文档含公式时加载；终端版的行内公式转成 Unicode 文字（`x^2` 显示为 `x²`），单独成段的公式在 kitty / Ghostty 里由辅助程序 `peeky-mermaid`（原来画 Mermaid 图，现在也画公式）画成图，其他终端显示公式原文。金额（如 `$5`）、表头中的 `($)` 和 Excel 区域引用（如 `$B:$E`）均按普通文字显示 | ✅ |
+| 终端版链接与 HTML：按回车键打开光标所在行的第一个链接。链接为 `#标题` 时，跳转到本文中的对应标题，`#` 后面也可以直接填写标题原文；本机文本文件开新标签并跳到 `#标题`，目录与其他本机文件交系统打开，文件不存在时提示「找不到文件」；脚注引用在终端版显示成 `[n]`（n 是编号），回车跳到文末那条来源，文末每条开头的 `[n]` 跳回正文。Markdown 里的 HTML 标签转成文字：注释与脚本不显示，`<br>` 换行，`<details>` 显示「▸ 摘要」一行和里面的内容，`<img>` 显示「[图片] 说明」，其余标签只留文字 | ✅ |
+| 文件内查找（⌘F）：Edit ▸ Find 子菜单（Find… ⌘F / Find Next ⌘G / Find Previous ⇧⌘G / Use Selection for Find ⌘E）；内容区顶部展开查找栏（搜索框、计数「3 of 12」/「No matches」、上一个 / 下一个、Done），边打字边查，所有匹配项使用同一种高亮颜色，当前匹配项使用另一种颜色，内容区自动滚动，将当前匹配项显示在可视区域距顶部约三分之一的位置；按 Enter 跳转到下一个匹配项，按 ⇧Enter 跳转到上一个匹配项，到达首尾后循环跳转，按 Esc 或点击 Done 收起查找栏后，当前匹配项的文字保持选中。不分大小写；搜索词里的空格匹配正文任意一段空白（Markdown 软换行照样搜得到）；Markdown 只查页面上看得见的文字（不包括 Mermaid 图未显示的源码，也不包括 KaTeX 为读屏软件生成的数学标记语言 MathML）；JSON 折叠起来的部分不参与查找。重新打开查找栏时，如果保留了上次的搜索词，页面只高亮匹配项，滚动位置保持不变，第一次按 Enter 时跳转到当前匹配项；搜索词与其它 app 共用系统查找剪贴板。文档超过 200 万字符时，在后台执行查找，最多记录 10 万个匹配位置 | ✅ |
 | 顶栏 6 个动作按钮成组停在右端，每颗一个自绘图标（墨迹长边 15pt，逐颗相同）加一行 9pt 文字（复制组 4 个组内间距 8，定位组 2 个组内间距 8，两组之间 12；窗口变宽时富余宽度全部落进标题与按钮组之间的空隙，按钮组不被拉开）：Content 全文（⌥⌘C）、Name 文件名、Full path 绝对路径（⇧⌘C）、Rel path 相对仓库根路径（⌥⇧⌘C；无仓库时置灰）；Finder 即 Reveal in Finder；More 溢出菜单包含 Wrap Lines 开关（markdown 走 WebView，该项对它无作用因而置灰）。全部按钮无壳 + 悬停浅底（`HoverButton`）；选区触发浮动 chip（`NSTextView` 与 Markdown WebView 两条路径，Markdown 场景通过源行号启发式定位）——"path:line" 恒有，JSON / JSONL 且路径非根时左侧并排 "jq path"，两者成组右对齐选区尾端后整体做越界校正 | ✅ |
 | 顶栏文件名下方的副标题以文件最后更改时间开头：`最后更改于：2026 年 10 月 20 日 14:32:05  \|  Markdown  \|  11 KB  \|  UTF-8`（本地时区、24 小时制、精确到秒，取自读文件时的磁盘修改时间；文件被外部改写、重读之后随之刷新），用来对上文件是哪次会话里生成或改写的。副标题放不下时从尾部省略，时间一段最后才被截，不撑宽窗口 | ✅ |
 | XML / plist 缩进格式化 + 正则语法高亮 | ✅ |
@@ -49,9 +51,9 @@ Peeky 是 macOS 上的原生只读文件查看器，面向从终端触发的开�
 
 ## 模块地图（依赖自上而下）
 四个库 target：PeekyCore 是公共核心，其余三个各带一个入口：
-- **PeekyCore**：不依赖 AppKit / WebKit 的公共核心，app 与终端版共用——TextFileLoader、FileKind、OpenRequest、JSON 四件套、XMLFormatter、MarkdownRenderer、MarkdownHTMLRenderer、MarkdownLinkPolicy、HighlightService、RepoRoot、DirectoryLister、DirectoryWatcher、FileTreeNode、FileTreeRefresh、FileTreeIndentGuide、RecentFiles、LastModifiedText、PreviewDisplayMetadata、PeekyPalette、PreviewBudget、CoreResources、MermaidDiagram（mermaid 块识别、读 mermaid.js）、TextSearch（app 窗口 ⌘F 查找的匹配与跳转规则），以及 shiki-bundle.js / github-markdown.css / mermaid.min.js 资源。类型以 `package` 访问级别对包内其它 target 可见。
+- **PeekyCore**：app 与终端版共用的核心模块，不依赖 AppKit 或 WebKit。模块包含 TextFileLoader、FileKind、OpenRequest、四个 JSON 处理组件、XMLFormatter、MarkdownRenderer、MarkdownHTMLRenderer、MarkdownLinkPolicy、MarkdownLinkTarget（链接分类：页内锚点 / 本机文件 / 网址）、GitHubSlug（GitHub 标题锚点规则）、MarkdownImageResource（app 页面放行哪些本机图片）、MarkdownExtensions 与 MarkdownMath（解析前的预处理：脚注、`:::` 容器、公式）、MarkdownInline（文字节点切段：脚注引用、`[[ ]]`、裸网址、emoji、公式）、MarkdownAlert（提示框记号与别名）、EmojiShortcodes（GitHub emoji 短码表）、LaTeXText（公式转一行 Unicode 文字）、KaTeXBundle（读 KaTeX 资源）、HighlightService、RepoRoot、DirectoryLister、DirectoryWatcher、FileTreeNode、FileTreeRefresh、FileTreeIndentGuide、RecentFiles、LastModifiedText、PreviewDisplayMetadata、PeekyPalette、PreviewBudget、CoreResources、MermaidDiagram（mermaid 块识别、读 mermaid.js）、TextSearch（app 窗口 ⌘F 查找的匹配与跳转规则），以及 shiki-bundle.js / github-markdown.css / mermaid.min.js / katex.min.js / katex.min.css 资源。类型以 `package` 访问级别对包内其它 target 可见。
 - **PeekyKit**：app 的 AppKit / WebKit 界面代码，依赖 PeekyCore；入口 `Peeky`。
-- **PeekyMermaid**：离屏 WKWebView 把 Mermaid 源码画成透明底 PNG（`MermaidRenderJob` 解析命令行、`MermaidRenderProcess` 渲染），依赖 PeekyCore；入口 `peeky-mermaid`，打包在 `Contents/Helpers/`，供终端版在后台调用。
+- **PeekyMermaid**：离屏 WKWebView 把 Mermaid 源码与独立公式（终端版把公式写进扩展名为 `.tex` 的临时文件交给它，用 KaTeX 画）画成透明底 PNG（`MermaidRenderJob` 解析命令行、`MermaidRenderProcess` 渲染），依赖 PeekyCore；入口 `peeky-mermaid`，打包在 `Contents/Helpers/`，供终端版在后台调用。
 - **PeekTUI**：终端版，依赖 PeekyCore，零 AppKit；入口 `peek-tui`。目录分层：Screen（字宽、格子、差异编码）、Input（输入解析）、Terminal（终端会话进出）、Document（显示规则、按行存储、折行、Markdown 排版、着色、选区文字）、Sidebar（文件树、侧栏状态与渲染）、App（状态、reducer、唯一有状态的 `TUIRuntime`）、View（画面渲染、帮助浮层、界面色）。
 
 ### app（PeekyKit）
@@ -73,6 +75,7 @@ PreviewRenderer → JSONFormatter / XMLFormatter / SyntaxHighlighter
 - `WKWebView`：Markdown 预览；`PreviewGutterView`：行号栏（`NSRulerView`）；`FileTreeView`：`NSOutlineView` 惰性树；`FileTreeNode`：节点 + reconcile。
 - `MarkdownHTMLRenderer`：Markdown → HTML，交给 WebView；`PreviewRenderer`：非 Markdown 的路径选择与编排；`MarkdownRenderer`：大纲抽取 + 超 8 MB 时的兜底。
 - 叶子纯函数模块：`RecentFiles`（记录去重截断 / 可用性三态 / 来源识别 / 显示文字）、`JSONFormatter`、`JSONHighlighter`、`JSONPathMap`（逐行节点路径索引 + jq / 点分序列化）、`PeekyPalette`（配色 hex 表）、`PeekyTheme`（PeekyPalette → NSColor）、`PreviewBudget`（三档性能预算常量）、`MarkdownHTMLRenderer`、`MarkdownLinkPolicy`（链接点击导航分流）、`XMLFormatter`、`MarkdownRenderer`、`SyntaxHighlighter`、`RepoRoot`、`DirectoryLister`、`FileTreeRefresh`（磁盘事件 → 刷新范围）、`HoverTracking`（悬停 tracking area 安装，保住系统的 tooltip 区）、`ToolbarIcon`（顶栏六颗图标同网格自绘，墨迹长边逐颗相同）、`LastModifiedText`（顶栏副标题里的「最后更改于」文案）、`TextSearch`（⌘F 查找：不分大小写、空白宽松的匹配，起点、前后循环、可见区筛选与计数文案）。
+- `MarkdownImageSchemeHandler`：在后台读取 Markdown 页面中 `peeky-file:` 地址指向的本机文件，仅处理图片类文件。
 - `FindBarView`：⌘F 查找栏（只管控件与按键，查找状态在 `PreviewWindowController`）；`MarkdownFindScript`：注入 Markdown 页面的查找脚本（拼可见文字交给 `TextSearch`、把匹配区间换回 DOM 高亮 / 滚动 / 选中）。代码视图的高亮由 `DropTextView` 画在文字下面。
 - 服务单例：`HighlightService`（JSC + shiki-bundle，私有串行队列，资源缺失或 JS 异常时永久降级为纯文本）。
 - 服务实例：`DirectoryWatcher`（FSEvents，每窗口一个，盯当前树根；后台队列收事件、回主线程交回调）。
@@ -91,7 +94,7 @@ FrameRenderer → DocumentLayout / SidebarRenderer / HelpOverlay
 - `TUIReducer`：纯函数，事件 → 新状态 + 副作用；侧栏、多文件、复制类动作、搜索的分支在 `SidebarReducer.swift` / `TabsReducer.swift` / `ActionReducer.swift` / `SearchReducer.swift` 四个扩展文件里。
 - `FrameRenderer`：纯函数，状态 → 一帧 `CellBuffer`；`ScreenEncoder`：前后两帧的差异 → 转义序列。
 - `SearchEngine`：纯函数，在按行文本或 Markdown 排版行里找搜索词，结果是「行 + 视觉列区间」。
-- `DiagramRenderer`：找渲染辅助程序（app 包的 `Contents/Helpers/peeky-mermaid`，开发构建里与 peek-tui 同目录），在后台跑它画 Mermaid 图，管理每进程一个的 PNG 临时目录。
+- `DiagramRenderer`：找渲染辅助程序（app 包的 `Contents/Helpers/peeky-mermaid`，开发构建里与 peek-tui 同目录），在后台调用辅助程序，将 Mermaid 图和独立公式渲染为图片，并为每个进程管理一个存放 PNG 文件的临时目录。
 - `PlainOutput`：标准输出不是终端时输出的纯文字。
 
 ## 关键约定
