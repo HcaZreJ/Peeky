@@ -184,4 +184,19 @@ struct Visible_markdownView {
         #expect(state.toast == "找不到文件 gone.md")
         #expect(state.tabs.count == 1)
     }
+
+    @Test("回车：正文的脚注编号跳到文末那条脚注；脚注第一行回车跳回正文引用处")
+    func footnoteJumpAndBack() throws {
+        let filler = (1...20).map { "line \($0)" }.joined(separator: "\n\n")
+        let text = "Claim[^a].\n\n\(filler)\n\n[^a]: Source https://x.gov"
+        var state = TUIState(size: TerminalSize(columns: 60, rows: 12), document: .loading(path: "notes.md"))
+        _ = TUIReducer.reduce(&state, .loaded(markdownDocument(text, path: "notes.md", width: 60), generation: state.generation))
+        let claim = try #require(rowIndex(state, containing: "Claim"))
+        let note = try #require(rowIndex(state, containing: "Source"))
+        state.viewport.cursor = claim
+        #expect(TUIReducer.reduce(&state, .input(.key(KeyPress(key: .enter)))).isEmpty)
+        #expect(state.viewport.cursor == note)
+        #expect(TUIReducer.reduce(&state, .input(.key(KeyPress(key: .enter)))).isEmpty)
+        #expect(state.viewport.cursor == claim)
+    }
 }

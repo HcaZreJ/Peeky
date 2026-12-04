@@ -113,4 +113,44 @@ struct Visible_markdownLayout {
         let laid = rows("# The `peek` tool\n\n## A\n\n## A\n\n## A-1")
         #expect(laid.compactMap(\.anchor) == ["the-peek-tool", "a", "a-1", "a-1-1"])
     }
+
+    @Test("脚注：正文里是 [1] 链到文末；文末一条分隔线，每条脚注以 [1] 开头（链回正文）、↩ 结尾，行号对着定义所在的行")
+    func footnotes() throws {
+        let laid = rows("Claim[^a].\n\n[^a]: Source https://x.gov", width: 60)
+        let claim = try #require(laid.first { text($0).contains("Claim") })
+        #expect(text(claim).trimmingCharacters(in: .whitespaces) == "Claim[1].")
+        #expect(claim.links == ["#fn-1"])
+        #expect(claim.footnoteAnchors == ["fnref-1"])
+        #expect(laid.contains { text($0).trimmingCharacters(in: .whitespaces).allSatisfy { $0 == "─" } && !text($0).trimmingCharacters(in: .whitespaces).isEmpty })
+        let note = try #require(laid.first { text($0).contains("Source") })
+        #expect(text(note).trimmingCharacters(in: .whitespaces) == "[1] Source https://x.gov ↩")
+        #expect(note.anchor == "fn-1")
+        #expect(note.links == ["#fnref-1", "https://x.gov"])
+        #expect(note.sourceLine == 2)
+    }
+
+    @Test("提示框：标题一行（提示框颜色、粗体），竖条用提示框颜色，记号行不显示；::: 容器同样")
+    func alerts() throws {
+        let laid = rows("> [!WARNING]\n> Be careful.")
+        #expect(laid.map { text($0).trimmingCharacters(in: .whitespaces) } == ["▎ Warning", "▎ Be careful."])
+        let color = try #require(theme.alertColors[.warning])
+        #expect(laid[0].spans.contains { $0.text == "Warning" && $0.style.bold && $0.style.foreground == color })
+        #expect(laid[1].spans.contains { $0.text.hasPrefix("▎") && $0.style.foreground == color })
+        let tip = rows(":::tip Pro move\nUse it.\n:::")
+        #expect(tip.map { text($0).trimmingCharacters(in: .whitespaces) } == ["▎ Pro move", "▎ Use it."])
+    }
+
+    @Test("[[ ]] 链接、emoji 短码、裸网址")
+    func wikiLinksEmojiAutolinks() throws {
+        let laid = rows("See [[my note|notes]] :rocket: https://a.com", width: 60)
+        #expect(text(laid[0]).trimmingCharacters(in: .whitespaces) == "See notes 🚀 https://a.com")
+        #expect(laid[0].links == ["my%20note.md", "https://a.com"])
+        #expect(laid[0].spans.contains { $0.text == "https://a.com" && $0.style.link == "https://a.com" && $0.style.underline })
+    }
+
+    @Test("代码块编号：先正文、后脚注，与排版时一致；::: 容器里的也算")
+    func codeBlocksIncludeFootnotes() {
+        let source = "x[^c]\n\n[^c]: Intro\n\n    ```py\n    print(1)\n    ```\n\n:::tip\n```sh\nls\n```\n:::"
+        #expect(MarkdownLayout.codeBlocks(in: source).map(\.code) == ["ls", "print(1)"])
+    }
 }

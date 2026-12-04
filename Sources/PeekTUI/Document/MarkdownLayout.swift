@@ -17,6 +17,8 @@ package struct MarkdownTheme: Equatable, Sendable {
     package var quoteBar: TerminalColor
     package var codeBlockBackground: TerminalColor
     package var inlineCodeBackground: TerminalColor
+    /// 提示框五种各自的颜色（GitHub 的 accent / success / done / attention / danger 前景色）
+    package var alertColors: [MarkdownAlert.Kind: TerminalColor] = [:]
 
     package static let dark = MarkdownTheme(
         appearance: .dark,
@@ -29,7 +31,11 @@ package struct MarkdownTheme: Equatable, Sendable {
         headingText: .rgb(0xF0, 0xF6, 0xFC),
         quoteBar: .rgb(0x3D, 0x44, 0x4D),
         codeBlockBackground: .rgb(0x15, 0x1B, 0x23),
-        inlineCodeBackground: .rgb(0x2D, 0x33, 0x3B)
+        inlineCodeBackground: .rgb(0x2D, 0x33, 0x3B),
+        alertColors: [
+            .note: .rgb(0x44, 0x93, 0xF8), .tip: .rgb(0x3F, 0xB9, 0x50), .important: .rgb(0xAB, 0x7D, 0xF8),
+            .warning: .rgb(0xD2, 0x99, 0x22), .caution: .rgb(0xF8, 0x51, 0x49),
+        ]
     )
 
     package static let light = MarkdownTheme(
@@ -43,7 +49,11 @@ package struct MarkdownTheme: Equatable, Sendable {
         headingText: .rgb(0x1F, 0x23, 0x28),
         quoteBar: .rgb(0xD1, 0xD9, 0xE0),
         codeBlockBackground: .rgb(0xF6, 0xF8, 0xFA),
-        inlineCodeBackground: .rgb(0xEF, 0xF1, 0xF3)
+        inlineCodeBackground: .rgb(0xEF, 0xF1, 0xF3),
+        alertColors: [
+            .note: .rgb(0x09, 0x69, 0xDA), .tip: .rgb(0x1A, 0x7F, 0x37), .important: .rgb(0x82, 0x50, 0xDF),
+            .warning: .rgb(0x9A, 0x67, 0x00), .caution: .rgb(0xD1, 0x24, 0x2F),
+        ]
     )
 }
 
@@ -60,8 +70,10 @@ package struct MarkdownRow: Equatable, Sendable {
     /// 来源于源文件的第几行（0 起算）
     package var sourceLine: Int
     package var fill: RowFill?
-    /// 标题锚点（GitHub 规则的 slug），供文档内 `#…` 链接跳转
+    /// 标题锚点（GitHub 规则的 slug）或脚注锚点（`fn-1`），供文档内 `#…` 链接跳转
     package var anchor: String?
+    /// 这一行里各处脚注引用的锚点（`fnref-1`、同一脚注第二处是 `fnref-1-2`），供脚注的返回链接跳回来
+    package var footnoteAnchors: [String] = []
     /// 这一行里链接的原始地址，按出现顺序
     package var links: [String]
     /// 是上一行的软换行续行时，复制时用它接回上一行（折行处去掉了空格时是 " "）；新的一行为 nil
@@ -206,12 +218,15 @@ package enum MarkdownLayout {
                 )
             }
         }
-        let document = Document(parsing: body, options: [.disableSmartOpts])
+        let prepared = MarkdownExtensions.preprocess(body)
+        let document = Document(parsing: prepared.body, options: [.disableSmartOpts])
         let bodyLines = builder.blocks(Array(document.children), width: contentWidth)
+            + builder.footnoteSection(prepared.footnotes, width: contentWidth, bodyOffset: bodyOffset)
         if !lines.isEmpty, !bodyLines.isEmpty {
             lines.append(Line(spans: [], sourceLine: bodyLines[0].sourceLine))
         }
         lines.append(contentsOf: bodyLines)
+        markFootnoteReferences(&lines)
         let marginSpan = StyledSpan.decoration(String(repeating: " ", count: margin), style: .plain)
         let outline = lines.enumerated().compactMap { index, line in
             line.heading.map { MarkdownOutlineEntry(level: $0.level, title: $0.title, row: index) }
@@ -224,6 +239,7 @@ package enum MarkdownLayout {
                     RowFill(column: fill.toEdge ? 0 : fill.column + margin, style: fill.style, toEdge: fill.toEdge)
                 },
                 anchor: line.anchor,
+                footnoteAnchors: line.footnoteAnchors,
                 links: line.links,
                 joinsPrevious: line.joinsPrevious,
                 scaledHeading: line.scaledHeading.map { heading in
@@ -274,8 +290,10 @@ package enum MarkdownLayout {
     }
 
     /// 文档里的代码块（按出现顺序编号，与排版时的编号一致），供运行时逐块高亮。
+    /// 与排版一样先做预处理，先数正文里的、再数各条脚注里的。
     package static func codeBlocks(in source: String) -> [MarkdownCodeBlock] {
         let (_, body, _) = splitFrontmatter(source)
+        let prepared = MarkdownExtensions.preprocess(body)
         var result: [MarkdownCodeBlock] = []
         func visit(_ markup: Markup) {
             if let code = markup as? CodeBlock {
@@ -284,8 +302,26 @@ package enum MarkdownLayout {
             }
             for child in markup.children { visit(child) }
         }
-        visit(Document(parsing: body, options: [.disableSmartOpts]))
+        visit(Document(parsing: prepared.body, options: [.disableSmartOpts]))
+        for footnote in prepared.footnotes {
+            visit(Document(parsing: footnote.markdown, options: [.disableSmartOpts]))
+        }
         return result
+    }
+
+    /// 正文里的脚注引用（`[n]`，链到 `#fn-n`）按出现先后记上锚点：同一脚注第一处 `fnref-n`，
+    /// 第 k 处 `fnref-n-k`，与预处理编的序号一致，脚注的返回链接据此跳回来。
+    private static func markFootnoteReferences(_ lines: inout [Line]) {
+        var occurrences: [String: Int] = [:]
+        for index in lines.indices {
+            for span in lines[index].spans {
+                guard let target = span.target, target.hasPrefix("#fn-"), span.text == "[\(target.dropFirst(4))]" else { continue }
+                let number = String(target.dropFirst(4))
+                let occurrence = occurrences[number, default: 0] + 1
+                occurrences[number] = occurrence
+                lines[index].footnoteAnchors.append(occurrence == 1 ? "fnref-\(number)" : "fnref-\(number)-\(occurrence)")
+            }
+        }
     }
 
     static func trimmedCode(_ code: String) -> String {
@@ -318,6 +354,7 @@ package enum MarkdownLayout {
         var sourceLine: Int
         var fill: LineFill?
         var anchor: String?
+        var footnoteAnchors: [String] = []
         var links: [String] = []
         /// 进大纲的标题只在第一行记级别与标题
         var heading: (level: Int, title: String)?
@@ -334,7 +371,8 @@ package enum MarkdownLayout {
     private struct Builder {
         let theme: MarkdownTheme
         let codeTokens: [Int: [[HighlightedToken]]]
-        let lineOffset: Int
+        /// 源文件行号的偏移：正文是 frontmatter 之后的起始行，排脚注时换成脚注定义所在的行
+        var lineOffset: Int
         var codeBlockIndex = 0
         var listDepth = 0
         var slugs = GitHubSlug.Generator()
@@ -653,6 +691,7 @@ package enum MarkdownLayout {
         }
 
         mutating func blockQuote(_ quote: BlockQuote, width: Int) -> [Line] {
+            if let lines = alert(quote, width: width) { return lines }
             containerDepth += 1
             let inner = blocks(Array(quote.children), width: max(width - 2, 4))
             containerDepth -= 1
@@ -670,6 +709,109 @@ package enum MarkdownLayout {
                 prefixed.fill = line.fill.map { LineFill(column: $0.column + 2, style: $0.style, toEdge: $0.toEdge) }
                 return prefixed
             }
+        }
+
+        /// 第一行是 `[!NOTE]` 这类记号的引用块画成提示框：竖条与标题用提示框的颜色，标题粗体（取第一行的纯文字），
+        /// 内容照常显示（不像普通引用那样变暗）。不是提示框时 nil。
+        mutating func alert(_ quote: BlockQuote, width: Int) -> [Line]? {
+            guard let first = quote.child(at: 0) as? Paragraph else { return nil }
+            let inlines: [Markup] = Array(first.inlineChildren)
+            let lineEnd = inlines.firstIndex { $0 is SoftBreak || $0 is LineBreak } ?? inlines.count
+            let firstLine = inlines[..<lineEnd].map { MarkdownRenderer.plainDisplayText(of: $0) }.joined()
+            guard let marker = MarkdownAlert.marker(firstLine) else { return nil }
+            let color = theme.alertColors[marker.kind] ?? theme.quoteBar
+            let innerWidth = max(width - 2, 4)
+            let titleLine = sourceLine(first)
+            containerDepth += 1
+            var body: [Line] = []
+            let rest = Array(inlines.dropFirst(lineEnd + 1))
+            if !rest.isEmpty {
+                body = wrapInline(rest, style: .plain, width: innerWidth, sourceLine: titleLine + 1)
+            }
+            let others = blocks(Array(quote.children.dropFirst()), width: innerWidth)
+            containerDepth -= 1
+            if !body.isEmpty, let next = others.first {
+                body.append(Line(spans: [], sourceLine: next.sourceLine))
+            }
+            body += others
+            let title = Line(spans: [StyledSpan(text: marker.title, style: CellStyle(foreground: color, bold: true))], sourceLine: titleLine)
+            let barStyle = CellStyle(foreground: color)
+            return ([title] + body).map { line in
+                var prefixed = line
+                prefixed.spans = line.spans.isEmpty
+                    ? [.decoration("▎", style: barStyle)]
+                    : [.decoration("▎ ", style: barStyle)] + line.spans
+                prefixed.fill = line.fill.map { LineFill(column: $0.column + 2, style: $0.style, toEdge: $0.toEdge) }
+                return prefixed
+            }
+        }
+
+        // MARK: 脚注
+
+        /// 文末脚注区：空一行、一条分隔线，之后每条脚注以 `[n]` 开头（链回正文第一处引用）、以 ↩ 结尾
+        /// （每处引用各一个，第 k 处标 ↩ᵏ），内容变暗；每行的行号对着脚注定义所在的行。
+        mutating func footnoteSection(_ footnotes: [MarkdownExtensions.Footnote], width: Int, bodyOffset: Int) -> [Line] {
+            guard let firstFootnote = footnotes.first else { return [] }
+            let savedOffset = lineOffset
+            defer { lineOffset = savedOffset }
+            let firstLine = bodyOffset + firstFootnote.sourceLine
+            var lines = [
+                Line(spans: [], sourceLine: firstLine),
+                Line(spans: [.decoration(String(repeating: "─", count: width), style: CellStyle(foreground: theme.border))], sourceLine: firstLine),
+            ]
+            let linkStyle = CellStyle(foreground: theme.link)
+            for footnote in footnotes {
+                lineOffset = bodyOffset + footnote.sourceLine
+                let number = footnote.number
+                let marker = "[\(number)]"
+                let markerWidth = TextWidth.width(of: marker) + 1
+                var backReferences: [StyledSpan] = []
+                for occurrence in 1...max(1, footnote.referenceCount) {
+                    let anchor = occurrence == 1 ? "fnref-\(number)" : "fnref-\(number)-\(occurrence)"
+                    let mark = occurrence == 1 ? "↩" : "↩" + Self.superscript(occurrence)
+                    backReferences.append(StyledSpan(text: " ", style: .plain))
+                    backReferences.append(StyledSpan(text: mark, style: linkStyle, target: "#" + anchor))
+                }
+                let content = footnoteContent(footnote.markdown, width: max(width - markerWidth, 4), trailing: backReferences)
+                for (index, line) in content.enumerated() {
+                    var prefixed = line
+                    let spans = line.spans.map { span -> StyledSpan in
+                        var muted = span
+                        if muted.style.foreground == .default { muted.style.foreground = theme.muted }
+                        return muted
+                    }
+                    if index == 0 {
+                        prefixed.spans = [StyledSpan(text: marker, style: linkStyle, target: "#fnref-\(number)"), .decoration(" ", style: .plain)] + spans
+                        prefixed.anchor = "fn-\(number)"
+                    } else {
+                        prefixed.spans = spans.isEmpty ? [] : [.decoration(String(repeating: " ", count: markerWidth), style: .plain)] + spans
+                    }
+                    prefixed.fill = line.fill.map { LineFill(column: $0.column + markerWidth, style: $0.style, toEdge: $0.toEdge) }
+                    prefixed.links = Self.targets(in: prefixed.spans)
+                    lines.append(prefixed)
+                }
+            }
+            return lines
+        }
+
+        /// 一条脚注的内容：最后一块是段落时 ↩ 接在段落末尾一起折行，否则 ↩ 另起一行。
+        mutating func footnoteContent(_ markdown: String, width: Int, trailing: [StyledSpan]) -> [Line] {
+            let children = Array(Document(parsing: markdown, options: [.disableSmartOpts]).children)
+            guard let last = children.last as? Paragraph else {
+                return blocks(children, width: width) + [Line(spans: Array(trailing.dropFirst()), sourceLine: lineOffset, links: Self.targets(in: trailing))]
+            }
+            var lines = blocks(Array(children.dropLast()), width: width)
+            let tail = wrapInline(Array(last.children), style: .plain, width: width, sourceLine: sourceLine(last), trailing: trailing)
+            if !lines.isEmpty, let next = tail.first {
+                lines.append(Line(spans: [], sourceLine: next.sourceLine))
+            }
+            return lines + tail
+        }
+
+        /// 2 → ²：第 k 处引用的返回链接上标。
+        static func superscript(_ number: Int) -> String {
+            let digits: [Character] = ["⁰", "¹", "²", "³", "⁴", "⁵", "⁶", "⁷", "⁸", "⁹"]
+            return String(String(number).compactMap { $0.wholeNumberValue.map { digits[$0] } })
         }
 
         mutating func codeBlock(_ code: CodeBlock, width: Int) -> [Line] {
@@ -747,7 +889,8 @@ package enum MarkdownLayout {
 
         // MARK: 行内
 
-        mutating func wrapInline(_ children: [Markup], style: CellStyle, width: Int, sourceLine line: Int) -> [Line] {
+        /// `trailing` 接在最后一段末尾一起折行（脚注的 ↩）。
+        mutating func wrapInline(_ children: [Markup], style: CellStyle, width: Int, sourceLine line: Int, trailing: [StyledSpan] = []) -> [Line] {
             var segments: [[StyledSpan]] = [[]]
             for piece in children.flatMap({ inline($0, style: style) }) {
                 switch piece {
@@ -755,6 +898,7 @@ package enum MarkdownLayout {
                 case .lineBreak: segments.append([])
                 }
             }
+            segments[segments.count - 1].append(contentsOf: trailing)
             return segments.flatMap { segment in
                 let rows = WrapEngine.wrap(segment, width: width)
                 let joiners = Self.joiners(original: segment, rows: rows)
@@ -805,7 +949,7 @@ package enum MarkdownLayout {
             }
             switch markup {
             case let text as Text:
-                return [span(text.string, style)]
+                return textPieces(text.string, style: style, target: target)
             case let emphasis as Emphasis:
                 var italic = style
                 italic.italic = true
@@ -856,6 +1000,38 @@ package enum MarkdownLayout {
             default:
                 return markup.children.flatMap { inline($0, style: style, target: target) }
             }
+        }
+
+        /// 文字按 `MarkdownInline` 切段：脚注引用是链到文末的 `[n]`（链接文字里的只留编号），`[[ ]]` 与裸网址
+        /// 是链接，`![[图片]]` 显示 `[图片] 名字`，emoji 短码换成 emoji。
+        func textPieces(_ text: String, style: CellStyle, target: String?) -> [InlinePiece] {
+            var pieces: [InlinePiece] = []
+            for segment in MarkdownInline.segments(text, linksAllowed: target == nil) {
+                switch segment {
+                case let .text(text):
+                    pieces.append(.text(StyledSpan(text: text, style: style, target: target)))
+                case let .footnoteReference(number, _):
+                    guard target == nil else {
+                        pieces.append(.text(StyledSpan(text: "[\(number)]", style: style, target: target)))
+                        continue
+                    }
+                    var referenceStyle = style
+                    referenceStyle.foreground = theme.link
+                    pieces.append(.text(StyledSpan(text: "[\(number)]", style: referenceStyle, target: "#fn-\(number)")))
+                case let .link(destination, text):
+                    var linkStyle = style
+                    linkStyle.underline = true
+                    linkStyle.foreground = theme.link
+                    linkStyle.link = Self.resolvedLink(destination)
+                    pieces.append(.text(StyledSpan(text: text, style: linkStyle, target: destination)))
+                case let .image(source, alt):
+                    var imageStyle = style
+                    imageStyle.foreground = theme.muted
+                    imageStyle.link = Self.resolvedLink(source)
+                    pieces.append(.text(StyledSpan(text: "[图片] " + alt, style: imageStyle, target: source)))
+                }
+            }
+            return pieces
         }
 
         /// 终端超链接只认绝对地址：带 scheme 的原样用，文档内锚点（`#…`）与相对路径不设 OSC 8。

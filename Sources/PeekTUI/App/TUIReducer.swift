@@ -603,11 +603,13 @@ package enum TUIReducer {
         }
     }
 
-    /// 光标跳到锚点对应的标题（`GitHubSlug.resolve`：原样、小写、按规则转换都认）；对不上时不动。
+    /// 光标跳到锚点所在的行：标题、脚注（`fn-1`）或正文里的脚注引用（`fnref-1`）。
+    /// 按 `GitHubSlug.resolve` 对（原样、小写、按规则转换都认）；对不上时不动。
     private static func jumpToAnchor(_ fragment: String, state: inout TUIState) {
-        guard case let .loaded(document) = state.document, let rows = document.markdown?.rows,
-              let anchor = GitHubSlug.resolve(fragment, among: Set(rows.compactMap(\.anchor))),
-              let row = rows.firstIndex(where: { $0.anchor == anchor })
+        guard case let .loaded(document) = state.document, let rows = document.markdown?.rows else { return }
+        let anchors = Set(rows.compactMap(\.anchor) + rows.flatMap(\.footnoteAnchors))
+        guard let anchor = GitHubSlug.resolve(fragment, among: anchors),
+              let row = rows.firstIndex(where: { $0.anchor == anchor || $0.footnoteAnchors.contains(anchor) })
         else { return }
         withLayout(&state) { viewport, layout, height in
             viewport.jump(to: row, lineCount: layout.lineCount, height: height, rows: layout.rows)
