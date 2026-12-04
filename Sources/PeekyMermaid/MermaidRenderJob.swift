@@ -3,7 +3,7 @@ import PeekyCore
 
 /// 辅助程序 `peeky-mermaid` 的命令行：
 /// `peeky-mermaid --appearance dark|light <源码文件> <输出.png> [<源码文件> <输出.png> …]`。
-/// 终端版在后台用它把文档里的 Mermaid 块画成 PNG。
+/// 终端版在后台用它把文档里的 Mermaid 块与独立公式（源码文件是 `.tex` 的）画成 PNG。
 package struct MermaidRenderJob: Equatable, Sendable {
     package struct Diagram: Equatable, Sendable {
         package var source: URL
@@ -13,6 +13,9 @@ package struct MermaidRenderJob: Equatable, Sendable {
             self.source = source
             self.output = output
         }
+
+        /// 源码文件是 `.tex` 时是公式（用 KaTeX 按独立公式画），其余是 Mermaid 图
+        package var isMath: Bool { source.pathExtension.lowercased() == "tex" }
     }
 
     package enum ParseError: Error, Equatable, Sendable {

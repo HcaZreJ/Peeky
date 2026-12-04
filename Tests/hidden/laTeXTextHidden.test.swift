@@ -37,4 +37,11 @@ struct Hidden_laTeXText {
     func test_laTeXText_misc() {
         #expect(LaTeXText.unicode("\\mathbb{N} \\ldots \\partial f") == "ℕ … ∂ f")
     }
+
+    @Test("矩阵按环境加括号，行之间用分号；上标星号写成 *；括号内侧不留空格")
+    func test_laTeXText_matricesAndStar() {
+        #expect(LaTeXText.unicode("\\begin{pmatrix} 1 & 0 \\\\ 0 & 1 \\end{pmatrix}") == "(1 0; 0 1)")
+        #expect(LaTeXText.unicode("\\begin{bmatrix} a \\end{bmatrix}") == "[a]")
+        #expect(LaTeXText.unicode("x_i^* + \\left( a + b \\right)") == "xᵢ* + (a + b)")
+    }
 }

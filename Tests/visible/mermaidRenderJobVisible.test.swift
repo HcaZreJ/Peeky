@@ -42,4 +42,10 @@ struct Visible_mermaidRenderJob {
         #expect(error.code == "unpaired_path")
         #expect(error.message.contains("/tmp/a.mmd"))
     }
+
+    @Test("源码文件是 .tex 的是公式（用 KaTeX 画），其余是 Mermaid 图")
+    func test_mermaidRenderJob_texSourceIsMath() {
+        #expect(MermaidRenderJob.Diagram(source: URL(fileURLWithPath: "/tmp/a.tex"), output: URL(fileURLWithPath: "/tmp/a.png")).isMath)
+        #expect(!MermaidRenderJob.Diagram(source: URL(fileURLWithPath: "/tmp/a.mmd"), output: URL(fileURLWithPath: "/tmp/a.png")).isMath)
+    }
 }

@@ -95,22 +95,31 @@ package struct MermaidImage: Equatable, Sendable {
     }
 }
 
-/// 文档里要画成图的一个 mermaid 代码块：`key` 由明暗与源码决定，同一份源码换了明暗要另画一张。
+/// 文档里要画成图的一个 mermaid 代码块或独立公式：`key` 由种类、明暗与源码决定，同一份源码换了明暗要另画一张。
 package struct MarkdownDiagramSource: Equatable, Sendable {
+    package enum Kind: Equatable, Sendable {
+        case mermaid
+        case math
+    }
+
     package var key: String
     package var code: String
     package var appearance: PeekyPalette.Appearance
+    package var kind: Kind
 
-    package init(key: String, code: String, appearance: PeekyPalette.Appearance) {
+    package init(key: String, code: String, appearance: PeekyPalette.Appearance, kind: Kind = .mermaid) {
         self.key = key
         self.code = code
         self.appearance = appearance
+        self.kind = kind
     }
 
-    /// 「明暗 + 源码」的 FNV-1a 64 位散列（16 位十六进制），也用作 PNG 文件名。
-    package static func key(code: String, appearance: PeekyPalette.Appearance) -> String {
+    /// 「明暗 + 源码」的 FNV-1a 64 位散列（16 位十六进制），也用作 PNG 文件名。公式另带种类，
+    /// 与同样源码的 Mermaid 图分开（Mermaid 图的键不变）。
+    package static func key(code: String, appearance: PeekyPalette.Appearance, kind: Kind = .mermaid) -> String {
         var hash: UInt64 = 0xCBF2_9CE4_8422_2325
-        for byte in "\(appearance == .dark ? "dark" : "light")|\(code)".utf8 {
+        let prefix = kind == .math ? "math|" : ""
+        for byte in "\(prefix)\(appearance == .dark ? "dark" : "light")|\(code)".utf8 {
             hash ^= UInt64(byte)
             hash = hash &* 0x0000_0100_0000_01B3
         }
@@ -174,7 +183,7 @@ package struct MarkdownRendering: Equatable, Sendable {
     package var imageContext: MarkdownImageContext?
     /// 文档里本地图片的绝对路径（按出现顺序、不重复），有图片条件时才收集；运行时据此读尺寸
     package var imageSources: [String] = []
-    /// 文档里的 mermaid 代码块（按出现顺序、按键不重复），有图片条件时才收集；运行时据此画图
+    /// 文档里的 mermaid 代码块与独立公式（按出现顺序、按键不重复），有图片条件时才收集；运行时据此画图
     package var diagramSources: [MarkdownDiagramSource] = []
 }
 
@@ -425,6 +434,11 @@ package enum MarkdownLayout {
             case let heading as Heading:
                 return self.heading(heading, width: width)
             case let paragraph as Paragraph:
+                if let tex = Self.standaloneDisplayMath(paragraph) {
+                    let firstLine = tex.contains("\n") ? line + 1 : line
+                    return mathImageLines(tex, width: width, sourceLine: line)
+                        ?? codeLines(tex.split(separator: "\n", omittingEmptySubsequences: false), tokens: nil, width: width, firstLine: firstLine)
+                }
                 if let lines = blockImage(paragraph, width: width, sourceLine: line) { return lines }
                 return wrapInline(Array(paragraph.children), style: .plain, width: width, sourceLine: line)
             case let list as UnorderedList:
@@ -506,6 +520,31 @@ package enum MarkdownLayout {
             else { return nil }
             let alt = image.children.compactMap { ($0 as? Text)?.string }.joined()
             return imageLines(path: path, size: size, context: images, width: width, copyText: "[图片] " + (alt.isEmpty ? source : alt), link: target ?? source, sourceLine: line)
+        }
+
+        /// 单独成段的独立公式（段落里只有一个 `$$…$$` / `\[…\]` 记号）的公式原文；不是时 nil。
+        static func standaloneDisplayMath(_ paragraph: Paragraph) -> String? {
+            let children = paragraph.children.filter { child in
+                if child is SoftBreak { return false }
+                if let text = child as? Text { return !text.string.allSatisfy(\.isWhitespace) }
+                return true
+            }
+            guard children.count == 1, let text = children[0] as? Text else { return nil }
+            let segments = MarkdownInline.segments(text.string.trimmingCharacters(in: .whitespaces))
+            guard segments.count == 1, case let .math(tex, display: true) = segments[0] else { return nil }
+            return tex
+        }
+
+        /// 独立公式（有图片条件时）：记下要画的公式；画好时排成占位符行，复制得到公式原文。
+        /// 还没画好、画不出来时返回 nil，按源码显示。
+        mutating func mathImageLines(_ tex: String, width: Int, sourceLine line: Int) -> [Line]? {
+            guard let images else { return nil }
+            let key = MarkdownDiagramSource.key(code: tex, appearance: theme.appearance, kind: .math)
+            if !diagramSources.contains(where: { $0.key == key }) {
+                diagramSources.append(MarkdownDiagramSource(key: key, code: tex, appearance: theme.appearance, kind: .math))
+            }
+            guard let image = images.diagrams[key], !image.size.isEmpty else { return nil }
+            return imageLines(path: image.path, size: image.size, context: images, width: width, copyText: tex, link: nil, sourceLine: line)
         }
 
         /// mermaid 代码块（有图片条件时）：记下要画的源码；图已画好时排成占位符行，复制得到 Mermaid 源码。
@@ -828,9 +867,18 @@ package enum MarkdownLayout {
             codeBlockIndex += 1
             let firstLine = sourceLine(code) + 1
             if let lines = diagramLines(code, width: width, sourceLine: firstLine) { return lines }
-            let fill = LineFill(column: 0, style: CellStyle(background: theme.codeBlockBackground), toEdge: false)
+            if code.language?.split(whereSeparator: \.isWhitespace).first?.lowercased() == "math",
+               let lines = mathImageLines(MarkdownLayout.trimmedCode(code.code), width: width, sourceLine: firstLine) {
+                return lines
+            }
             let tokens = theme.highlightsCode ? codeTokens[index] : nil
             let sourceLines = restored(MarkdownLayout.trimmedCode(code.code)).split(separator: "\n", omittingEmptySubsequences: false)
+            return codeLines(sourceLines, tokens: tokens, width: width, firstLine: firstLine)
+        }
+
+        /// 代码块的行：铺代码块底色，有高亮结果时按 token 上色，长行软折行。
+        func codeLines(_ sourceLines: [Substring], tokens: [[HighlightedToken]]?, width: Int, firstLine: Int) -> [Line] {
+            let fill = LineFill(column: 0, style: CellStyle(background: theme.codeBlockBackground), toEdge: false)
             var lines: [Line] = []
             for (offset, text) in sourceLines.enumerated() {
                 let spans: [StyledSpan]

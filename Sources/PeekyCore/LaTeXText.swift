@@ -7,13 +7,18 @@ import Foundation
 ///   `^\circ` 写成 `°`；
 /// - `\frac{a}{b}` 写成 `a/b`，`\sqrt{x}` 写成 `√x`，分子、分母、根号里带运算符或空白时加括号；
 /// - `\text{…}` 等只留文字，`\mathbb`、`\mathcal` 换成双线、花体字母，`\mathbf` 等只留字母；
-/// - `\left`、`\big` 这类尺寸命令去掉，`\begin{…}` / `\end{…}` 去掉，`&` 写成空格，`\\` 写成 `; `；
-/// - 分组的大括号去掉，空白折叠成一个空格；认不出的命令原样保留（连同紧跟的 `{…}`）。
+/// - `\left`、`\big` 这类尺寸命令去掉；矩阵环境换成对应的括号（`pmatrix` 圆括号、`bmatrix` 方括号等），
+///   其余环境的 `\begin{…}` / `\end{…}` 去掉；`&` 写成空格，`\\` 写成 `; `；
+/// - 分组的大括号去掉，空白折叠成一个空格，括号内侧与分号前不留空格；认不出的命令原样保留（连同紧跟的 `{…}`）。
 package enum LaTeXText {
     package static func unicode(_ tex: String) -> String {
         var parser = Parser(characters: Array(tex))
         let output = parser.sequence(insideGroup: false)
         return output.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            .replacingOccurrences(of: "( ", with: "(").replacingOccurrences(of: " )", with: ")")
+            .replacingOccurrences(of: "[ ", with: "[").replacingOccurrences(of: " ]", with: "]")
+            .replacingOccurrences(of: "{ ", with: "{").replacingOccurrences(of: " }", with: "}")
+            .replacingOccurrences(of: " ;", with: ";")
     }
 
     private struct Parser {
@@ -186,7 +191,11 @@ package enum LaTeXText {
             case "not":
                 let negated = argument()
                 return (LaTeXText.negations[negated] ?? negated + "\u{0338}", false)
-            case "begin", "end", "label", "tag":
+            case "begin", "end":
+                let environment = rawArgument()
+                guard let brackets = LaTeXText.environmentBrackets[environment] else { return ("", false) }
+                return (name == "begin" ? brackets.open : brackets.close, false)
+            case "label", "tag":
                 _ = rawArgument()
                 return ("", false)
             default:
@@ -271,6 +280,11 @@ package enum LaTeXText {
         "mathring": "\u{030A}",
     ]
 
+    static let environmentBrackets: [String: (open: String, close: String)] = [
+        "pmatrix": ("(", ")"), "bmatrix": ("[", "]"), "Bmatrix": ("{", "}"), "vmatrix": ("|", "|"),
+        "Vmatrix": ("‖", "‖"), "cases": ("{", ""),
+    ]
+
     static let negations: [String: String] = ["=": "≠", "∈": "∉", "⊂": "⊄", "⊆": "⊈", "≡": "≢", "∃": "∄"]
 
     static let symbols: [String: String] = [
@@ -319,7 +333,7 @@ package enum LaTeXText {
         "v": "ᵛ", "w": "ʷ", "x": "ˣ", "y": "ʸ", "z": "ᶻ",
         "A": "ᴬ", "B": "ᴮ", "D": "ᴰ", "E": "ᴱ", "G": "ᴳ", "H": "ᴴ", "I": "ᴵ", "J": "ᴶ", "K": "ᴷ", "L": "ᴸ",
         "M": "ᴹ", "N": "ᴺ", "O": "ᴼ", "P": "ᴾ", "R": "ᴿ", "T": "ᵀ", "U": "ᵁ", "V": "ⱽ", "W": "ᵂ",
-        "β": "ᵝ", "γ": "ᵞ", "δ": "ᵟ", "θ": "ᶿ", "φ": "ᵠ", "χ": "ᵡ", "′": "′",
+        "β": "ᵝ", "γ": "ᵞ", "δ": "ᵟ", "θ": "ᶿ", "φ": "ᵠ", "χ": "ᵡ", "′": "′", "*": "*", "∗": "*",
     ]
 
     static let subscripts: [Character: Character] = [
