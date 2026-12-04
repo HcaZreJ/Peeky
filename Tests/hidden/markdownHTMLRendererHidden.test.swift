@@ -492,4 +492,11 @@ struct Hidden_markdownHTMLRenderer {
         #expect(result.html.contains("<span class=\"peeky-math\">\\pi</span>"))
         #expect(result.hasMath)
     }
+
+    @Test("标题里的公式：锚点按公式原文算（与 GitHub 一致），大纲显示 Unicode 写法")
+    func test_markdownHTMLRenderer_mathInHeading() {
+        let result = MarkdownHTMLRenderer.renderWithOutline("# Probe: $E = mc^2$")
+        #expect(result.headingAnchors == ["probe-e--mc2"])
+        #expect(result.outline.first?.title == "Probe: E = mc²")
+    }
 }

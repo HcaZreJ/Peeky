@@ -267,4 +267,13 @@ struct Visible_markdownHTMLRenderer {
         #expect(MarkdownHTMLRenderer.renderWithOutline("$x$").hasMath)
         #expect(!MarkdownHTMLRenderer.renderWithOutline("costs $5").hasMath)
     }
+
+    @Test("排公式时整页带上 KaTeX 样式与宽公式横向滚动的样式；不排公式时没有")
+    func test_markdownHTMLRenderer_documentHTMLMathStyle() {
+        let withMath = MarkdownHTMLRenderer.documentHTML(bodyHTML: "", css: "", mathCSS: ".katex{font:1em KaTeX_Main}")
+        #expect(withMath.contains("<style>.katex{font:1em KaTeX_Main}</style>"))
+        #expect(withMath.contains(".markdown-body .katex-display{overflow-x:auto"))
+        let plain = MarkdownHTMLRenderer.documentHTML(bodyHTML: "", css: "")
+        #expect(!plain.contains("katex"))
+    }
 }

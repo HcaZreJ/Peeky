@@ -462,6 +462,11 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSMen
             forMainFrameOnly: true
         )
     }
+    /// KaTeX 的脚本与样式：文档含公式时才带上，首次用到时读资源（找不到为 nil，公式显示原文）。
+    private lazy var mathLibrary: KaTeXBundle.Library? = KaTeXBundle.load()
+    private lazy var mathUserScript: WKUserScript? = mathLibrary.map { library in
+        WKUserScript(source: library.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+    }
     /// 当前是否处于 markdown WebView 呈现态（决定大纲点击走 JS 滚动还是原生滚动）。
     private var isMarkdownWebActive = false
     /// markdown WebView 场景下选区首行的源行号 heuristic 结果（见 handleWebViewSelectionPayload）；
@@ -1465,14 +1470,17 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSMen
         markdownWebView.configuration.userContentController.addUserScript(findUserScript)
     }
 
-    /// 本次载入要注入的脚本：选区监听总是带上，画 Mermaid 图时再加 mermaid.js。
-    private func installMarkdownUserScripts(rendersDiagrams: Bool) {
+    /// 本次载入要注入的脚本：选区监听总是带上，画 Mermaid 图时再加 mermaid.js，排公式时再加 KaTeX。
+    private func installMarkdownUserScripts(rendersDiagrams: Bool, rendersMath: Bool) {
         let controller = markdownWebView.configuration.userContentController
         controller.removeAllUserScripts()
         controller.addUserScript(selectionUserScript)
         controller.addUserScript(findUserScript)
         if rendersDiagrams, let mermaidUserScript {
             controller.addUserScript(mermaidUserScript)
+        }
+        if rendersMath, let mathUserScript {
+            controller.addUserScript(mathUserScript)
         }
     }
 
@@ -2123,8 +2131,11 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSMen
         }
         pendingLinkedAnchor = nil
         let rendersDiagrams = rendered.hasMermaid && mermaidUserScript != nil
-        installMarkdownUserScripts(rendersDiagrams: rendersDiagrams)
-        let html = MarkdownHTMLRenderer.documentHTML(bodyHTML: rendered.html, css: githubMarkdownCSS, rendersDiagrams: rendersDiagrams)
+        let mathCSS = rendered.hasMath && mathUserScript != nil ? mathLibrary?.css : nil
+        installMarkdownUserScripts(rendersDiagrams: rendersDiagrams, rendersMath: mathCSS != nil)
+        let html = MarkdownHTMLRenderer.documentHTML(
+            bodyHTML: rendered.html, css: githubMarkdownCSS, rendersDiagrams: rendersDiagrams, mathCSS: mathCSS
+        )
         resetFindForNewMarkdownPage()
         currentMarkdownBaseURL = MarkdownLinkPolicy.baseURL(forDocumentAt: document.url)
         markdownWebView.loadHTMLString(html, baseURL: currentMarkdownBaseURL)

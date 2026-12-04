@@ -49,16 +49,16 @@ package enum MarkdownInline {
     }
 
     /// 切段后显示出来的纯文字：脚注引用是编号，链接是显示文字，图片是 alt，emoji 短码是 emoji，
-    /// 公式转成 Unicode 文字（`LaTeXText`）。
-    /// 标题的锚点与大纲标题都按它算，与页面上看到的一致。
-    package static func displayText(_ text: String) -> String {
+    /// 公式转成 Unicode 文字（`LaTeXText`）；`mathAsSource` 时公式用原文。
+    /// 大纲标题按它算；标题锚点也按它算、公式用原文（GitHub 按排版前的公式原文算锚点）。
+    package static func displayText(_ text: String, mathAsSource: Bool = false) -> String {
         segments(text).map { segment in
             switch segment {
             case let .text(text): text
             case let .footnoteReference(number, _): String(number)
             case let .link(_, text): text
             case let .image(_, alt): alt
-            case let .math(tex, _): LaTeXText.unicode(tex)
+            case let .math(tex, _): mathAsSource ? tex : LaTeXText.unicode(tex)
             }
         }.joined()
     }

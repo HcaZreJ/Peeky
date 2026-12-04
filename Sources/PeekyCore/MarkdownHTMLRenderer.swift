@@ -264,7 +264,9 @@ package enum MarkdownHTMLRenderer {
     /// 由 WebView 以注入脚本加载（不经 HTML 解析，库里的 `<!--` 之类不会截断页面），加载后调用
     /// 这个函数。`peekyDiagramsReady` 在图全部画完后兑现（不画图时一开始就兑现），跳到标题与
     /// 恢复滚动位置都排在它后面，免得图把内容撑高后位置跑偏。
-    package static func documentHTML(bodyHTML: String, css: String, rendersDiagrams: Bool = false) -> String {
+    ///
+    /// `mathCSS` 是 KaTeX 的样式（`KaTeXBundle`），排公式时带上；KaTeX 本身同样由 WebView 以注入脚本加载。
+    package static func documentHTML(bodyHTML: String, css: String, rendersDiagrams: Bool = false, mathCSS: String? = nil) -> String {
         let script = pageScript(rendersDiagrams: rendersDiagrams)
         return """
         <!doctype html>
@@ -303,7 +305,9 @@ package enum MarkdownHTMLRenderer {
           .markdown-body .peeky-frontmatter .peeky-fm-dash{color:#8b949e}
         }
         \(rendersDiagrams ? diagramStyle : "")
+        \(mathCSS == nil ? "" : mathStyle)
         </style>
+        \(mathCSS.map { "<style>\($0)</style>" } ?? "")
         </head>
         <body><article class="markdown-body">\(bodyHTML)</article></body>
         <script>\(script)</script>
@@ -337,6 +341,11 @@ package enum MarkdownHTMLRenderer {
             "form-action 'none'",
         ].joined(separator: "; ")
     }
+
+    /// 公式的样式：过宽的独立公式横向滚动，不撑破页面。
+    private static let mathStyle = """
+        .markdown-body .katex-display{overflow-x:auto;overflow-y:hidden;padding:2px 0}
+        """
 
     /// Mermaid 图的样式：画好后藏起源码，图居中、过宽时横向滚动；画不出来时源码下面一行红字说明原因。
     private static let diagramStyle = """

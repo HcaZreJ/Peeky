@@ -66,11 +66,12 @@ package enum MarkdownRenderer {
         return combined
     }
 
-    /// 生成标题锚点用的文字：同 GitHub 取页面上显示出来的文字——行内代码计入，行内 HTML 标签与图片不计入。
+    /// 生成标题锚点用的文字：同 GitHub 取页面上显示出来的文字——行内代码计入，行内 HTML 标签与图片不计入，
+    /// 公式取原文。
     package static func anchorText(of markup: Markup) -> String {
         switch markup {
         case let text as Text:
-            return MarkdownInline.displayText(text.string)
+            return MarkdownInline.displayText(text.string, mathAsSource: true)
         case let inlineCode as InlineCode:
             return inlineCode.code
         case is SoftBreak:
