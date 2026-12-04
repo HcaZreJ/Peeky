@@ -2119,7 +2119,7 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSMen
         currentMarkdownOutline = rendered.outline
         pendingMarkdownScrollLine = targetLine
         if let linked = pendingLinkedAnchor, linked.path == document.url.standardizedFileURL.path {
-            pendingMarkdownAnchor = linked.anchor
+            pendingMarkdownAnchor = MarkdownHTMLRenderer.resolveInPageAnchor(linked.anchor, anchors: Set(rendered.headingAnchors)) ?? linked.anchor
         }
         pendingLinkedAnchor = nil
         let rendersDiagrams = rendered.hasMermaid && mermaidUserScript != nil

@@ -13,14 +13,16 @@ package enum MarkdownHTMLRenderer {
         renderWithOutline(markdown).html
     }
 
-    /// GFM markdown → (内层 HTML, 标题大纲, 是否含 Mermaid 图)。h1–h4 标题按文档顺序赋
-    /// `id="heading-N"`，序号 N 与 `outline` 数组下标一致，供大纲项 → `#heading-N` 跳转。
-    package static func renderWithOutline(_ markdown: String) -> (html: String, outline: [MarkdownOutlineItem], hasMermaid: Bool) {
+    /// GFM markdown → (内层 HTML, 标题大纲, 是否含 Mermaid 图, 全部标题锚点)。每个标题带 GitHub 规则的
+    /// `id`；h1–h4 另带 `data-heading-index="N"`，N 与 `outline` 数组下标一致，供大纲项跳转。
+    /// `headingAnchors` 是全部标题按出现顺序的锚点，从别的文件链接过来时据此把 `#标题原文` 对到锚点。
+    package static func renderWithOutline(_ markdown: String) -> (html: String, outline: [MarkdownOutlineItem], hasMermaid: Bool, headingAnchors: [String]) {
         let extracted = extractFrontmatter(markdown)
         let document = Document(parsing: extracted.body, options: [.disableSmartOpts])
-        let visitor = MarkdownHTMLVisitor(headingAnchors: headingAnchors(in: document))
+        let anchors = headingAnchors(in: document)
+        let visitor = MarkdownHTMLVisitor(headingAnchors: anchors)
         let bodyHTML = document.children.map { visitor.visit($0) }.joined()
-        return (extracted.html + bodyHTML, visitor.outline, visitor.hasMermaid)
+        return (extracted.html + bodyHTML, visitor.outline, visitor.hasMermaid, anchors)
     }
 
     /// 文档里每个标题（任意级别、含引用与列表里的）按出现顺序的 GitHub 锚点。
@@ -260,7 +262,7 @@ package enum MarkdownHTMLRenderer {
         """
         \(rendersDiagrams ? diagramScript : "window.peekyDiagramsReady=Promise.resolve();")
         function scrollToHeading(n){window.peekyDiagramsReady.then(function(){var e=document.querySelector('[data-heading-index="'+n+'"]');if(e)e.scrollIntoView();});}
-        function scrollToAnchor(id){window.peekyDiagramsReady.then(function(){var e=document.getElementById(id)||document.getElementById(id.toLowerCase());if(e)e.scrollIntoView();});}
+        function scrollToAnchor(id){window.peekyDiagramsReady.then(function(){var e=document.getElementById(id)||document.getElementById(id.toLowerCase())||document.getElementsByName(id)[0];if(e)e.scrollIntoView();});}
         function peekyScrollTo(y){window.peekyDiagramsReady.then(function(){window.scrollTo(0,y);});}
         """
     }

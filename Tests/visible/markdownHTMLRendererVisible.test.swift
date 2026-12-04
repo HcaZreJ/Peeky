@@ -102,6 +102,13 @@ struct Visible_markdownHTMLRenderer {
         #expect(result.html.contains("<dd class=\"peeky-fm-value\">fn</dd>"))
     }
 
+    @Test("renderWithOutline 给出全部标题锚点：从别的文件链接过来时，锚点写成标题原文也对得上")
+    func test_markdownHTMLRenderer_headingAnchorsForLinkedDocuments() {
+        let result = MarkdownHTMLRenderer.renderWithOutline("# Doc B\n\n## Second Part\n\n##### Deep\n\n## Second Part")
+        #expect(result.headingAnchors == ["doc-b", "second-part", "deep", "second-part-1"])
+        #expect(MarkdownHTMLRenderer.resolveInPageAnchor("Second%20Part", anchors: Set(result.headingAnchors)) == "second-part")
+    }
+
     @Test("renderWithOutline 提取的大纲与 html 标题 id 对应；documentHTML 组装出完整文档骨架")
     func test_markdownHTMLRenderer_outlineAndDocumentHTMLAssembly() throws {
         let result = MarkdownHTMLRenderer.renderWithOutline("# One\n\n## Two\n\n### Three")
