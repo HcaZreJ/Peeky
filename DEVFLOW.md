@@ -108,4 +108,5 @@ brew upgrade --cask peeky
   JSON 回车折叠、`M` / `R` 全部折叠展开，状态栏 jq 路径随光标变；拖选后 `y`，`pbpaste` 内容与选中一致。
   侧栏在仓库里新建文件 1 秒内出现；外部改写当前文件后正文更新、停在原来的行。
   切换系统明暗（两个终端都配了深浅两套主题时），终端版配色随之变化；源码视图保持深色底。
+  含本地图片的 Markdown（几张图连写在同一段、各带说明，如 `~/.agents/skills/interface-design/references/book-cases.md`）：每张图都显示、一张接一张往下排，图上方一行灰色说明；网络徽章行仍是一行文字。
   含 ` ```mermaid ` 代码块的 Markdown：先显示代码，约 1 秒内换成图；切换明暗后换成对应主题的图；拖选图后 `y` 复制得到 Mermaid 源码；画图期间 `peek --app <md>` 照常打开 app 窗口；`q` 退出后 `$TMPDIR` 下没有 `peek-tui-mermaid-*` 目录。
