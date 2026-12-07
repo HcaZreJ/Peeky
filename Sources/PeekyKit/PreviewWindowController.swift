@@ -431,7 +431,20 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSMen
     /// markdown 专用渲染面：WKWebView + 真 github-markdown-css（像素级对齐 github）。
     /// 与编辑器 scrollView 同区叠放，仅 markdown 显示。属性初始化即创建，
     /// 让 WebContent 进程尽早预热，首次打开 markdown 近乎即时。
-    private let markdownWebView = WKWebView()
+    /// 页面基准地址是文档自己的 `peeky-file:/…`，本机图片经 `markdownImageSchemeHandler` 读出。
+    private let markdownWebView: WKWebView = {
+        let configuration = WKWebViewConfiguration()
+        configuration.setURLSchemeHandler(PreviewWindowController.markdownImageSchemeHandler, forURLScheme: MarkdownLinkPolicy.documentScheme)
+        return WKWebView(frame: .zero, configuration: configuration)
+    }()
+    /// 所有窗口共用一个图片读取处理器（它只记在途请求，不依赖窗口）。
+    private static let markdownImageSchemeHandler = MarkdownImageSchemeHandler()
+    /// 当前 Markdown 页面的基准地址（`peeky-file:/文档路径`），链接分流据此判断「本文某处」。
+    private var currentMarkdownBaseURL: URL?
+    /// 点 Markdown 链接打开另一个文件时带的锚点：那个文件的页面载入完成后滚到这里。
+    private var pendingLinkedAnchor: (path: String, anchor: String)?
+    /// 本次载入完成后要滚到的锚点。
+    private var pendingMarkdownAnchor: String?
     /// github-markdown.css 内容，首次访问时从资源包加载一次并缓存。
     private lazy var githubMarkdownCSS = MarkdownHTMLRenderer.loadGithubMarkdownCSS()
     /// 选区变化监听的注入脚本（每次载入都带上）。
@@ -448,6 +461,11 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSMen
             injectionTime: .atDocumentEnd,
             forMainFrameOnly: true
         )
+    }
+    /// KaTeX 的脚本与样式：文档含公式时才带上，首次用到时读资源（找不到为 nil，公式显示原文）。
+    private lazy var mathLibrary: KaTeXBundle.Library? = KaTeXBundle.load()
+    private lazy var mathUserScript: WKUserScript? = mathLibrary.map { library in
+        WKUserScript(source: library.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
     }
     /// 当前是否处于 markdown WebView 呈现态（决定大纲点击走 JS 滚动还是原生滚动）。
     private var isMarkdownWebActive = false
@@ -1452,14 +1470,17 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSMen
         markdownWebView.configuration.userContentController.addUserScript(findUserScript)
     }
 
-    /// 本次载入要注入的脚本：选区监听总是带上，画 Mermaid 图时再加 mermaid.js。
-    private func installMarkdownUserScripts(rendersDiagrams: Bool) {
+    /// 本次载入要注入的脚本：选区监听总是带上，画 Mermaid 图时再加 mermaid.js，排公式时再加 KaTeX。
+    private func installMarkdownUserScripts(rendersDiagrams: Bool, rendersMath: Bool) {
         let controller = markdownWebView.configuration.userContentController
         controller.removeAllUserScripts()
         controller.addUserScript(selectionUserScript)
         controller.addUserScript(findUserScript)
         if rendersDiagrams, let mermaidUserScript {
             controller.addUserScript(mermaidUserScript)
+        }
+        if rendersMath, let mathUserScript {
+            controller.addUserScript(mathUserScript)
         }
     }
 
@@ -2105,11 +2126,19 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSMen
         let rendered = MarkdownHTMLRenderer.renderWithOutline(document.text)
         currentMarkdownOutline = rendered.outline
         pendingMarkdownScrollLine = targetLine
+        if let linked = pendingLinkedAnchor, linked.path == document.url.standardizedFileURL.path {
+            pendingMarkdownAnchor = GitHubSlug.resolve(linked.anchor, among: Set(rendered.headingAnchors)) ?? linked.anchor
+        }
+        pendingLinkedAnchor = nil
         let rendersDiagrams = rendered.hasMermaid && mermaidUserScript != nil
-        installMarkdownUserScripts(rendersDiagrams: rendersDiagrams)
-        let html = MarkdownHTMLRenderer.documentHTML(bodyHTML: rendered.html, css: githubMarkdownCSS, rendersDiagrams: rendersDiagrams)
+        let mathCSS = rendered.hasMath && mathUserScript != nil ? mathLibrary?.css : nil
+        installMarkdownUserScripts(rendersDiagrams: rendersDiagrams, rendersMath: mathCSS != nil)
+        let html = MarkdownHTMLRenderer.documentHTML(
+            bodyHTML: rendered.html, css: githubMarkdownCSS, rendersDiagrams: rendersDiagrams, mathCSS: mathCSS
+        )
         resetFindForNewMarkdownPage()
-        markdownWebView.loadHTMLString(html, baseURL: nil)
+        currentMarkdownBaseURL = MarkdownLinkPolicy.baseURL(forDocumentAt: document.url)
+        markdownWebView.loadHTMLString(html, baseURL: currentMarkdownBaseURL)
 
         rebuildMarkdownOutline(rendered.outline)
 
@@ -2150,7 +2179,8 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSMen
         }
         switch MarkdownLinkPolicy.decision(
             for: navigationAction.request.url,
-            isLinkActivated: navigationAction.navigationType == .linkActivated
+            isLinkActivated: navigationAction.navigationType == .linkActivated,
+            documentURL: currentMarkdownBaseURL
         ) {
         case .allow:
             decisionHandler(.allow)
@@ -2159,6 +2189,26 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSMen
         case .openExternally(let url):
             NSWorkspace.shared.open(url)
             decisionHandler(.cancel)
+        case .openLocalFile(let url, let anchor):
+            decisionHandler(.cancel)
+            openLinkedFile(url, anchor: anchor)
+        }
+    }
+
+    /// 点了指向本机文件的链接：文本类文件在本窗口开一个标签（带锚点的载入后滚过去），
+    /// 目录、图片、PDF、网页等交系统默认程序；文件不存在时提示音。
+    private func openLinkedFile(_ url: URL, anchor: String?) {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
+            NSSound.beep()
+            return
+        }
+        switch MarkdownLinkTarget.destination(for: url, isDirectory: isDirectory.boolValue) {
+        case .peeky:
+            pendingLinkedAnchor = anchor.map { (url.standardizedFileURL.path, $0) }
+            open(url: url)
+        case .system:
+            NSWorkspace.shared.open(url)
         }
     }
 
@@ -2172,6 +2222,13 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSMen
             pendingMarkdownScrollY = nil
             pendingMarkdownScrollLine = nil
             webView.evaluateJavaScript("peekyScrollTo(\(scrollY))")
+            return
+        }
+
+        if let anchor = pendingMarkdownAnchor {
+            pendingMarkdownAnchor = nil
+            pendingMarkdownScrollLine = nil
+            webView.evaluateJavaScript("scrollToAnchor(\(Self.javaScriptStringLiteral(anchor)))")
             return
         }
 
@@ -2189,6 +2246,14 @@ final class PreviewWindowController: NSWindowController, NSWindowDelegate, NSMen
         if let targetIndex {
             webView.evaluateJavaScript("scrollToHeading(\(targetIndex))")
         }
+    }
+
+    /// 把字符串写成 JavaScript 字符串字面量（JSON 编码，引号、反斜杠、换行都转义）。
+    private static func javaScriptStringLiteral(_ text: String) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: [text]),
+              let array = String(data: data, encoding: .utf8)
+        else { return "\"\"" }
+        return String(array.dropFirst().dropLast())
     }
 
     private func applyDisplayMetadata(_ display: PreviewDisplayMetadata) {

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Markdown
 
@@ -12,14 +13,98 @@ package enum MarkdownHTMLRenderer {
         renderWithOutline(markdown).html
     }
 
-    /// GFM markdown → (内层 HTML, 标题大纲, 是否含 Mermaid 图)。h1–h4 标题按文档顺序赋
-    /// `id="heading-N"`，序号 N 与 `outline` 数组下标一致，供大纲项 → `#heading-N` 跳转。
-    package static func renderWithOutline(_ markdown: String) -> (html: String, outline: [MarkdownOutlineItem], hasMermaid: Bool) {
+    /// GFM markdown → (内层 HTML, 标题大纲, 是否含 Mermaid 图, 全部标题锚点, 是否含公式)。每个标题带 GitHub 规则的
+    /// `id`；h1–h4 另带 `data-heading-index="N"`，N 与 `outline` 数组下标一致，供大纲项跳转。
+    /// `headingAnchors` 是全部标题按出现顺序的锚点，从别的文件链接过来时据此把 `#标题原文` 对到锚点。
+    ///
+    /// 解析前先做 `MarkdownExtensions.preprocess`（脚注、`:::` 容器、公式）；脚注区排在正文后面。
+    /// 公式画成 `.peeky-math` 元素（独立的另带 `.peeky-math-display`），里面是公式原文，由页面里的 KaTeX 排版。
+    package static func renderWithOutline(_ markdown: String) -> (html: String, outline: [MarkdownOutlineItem], hasMermaid: Bool, headingAnchors: [String], hasMath: Bool) {
         let extracted = extractFrontmatter(markdown)
-        let document = Document(parsing: extracted.body, options: [.disableSmartOpts])
-        let visitor = MarkdownHTMLVisitor()
+        let prepared = MarkdownExtensions.preprocess(extracted.body)
+        let document = Document(parsing: prepared.body, options: [.disableSmartOpts])
+        let anchors = headingAnchors(in: document)
+        let visitor = MarkdownHTMLVisitor(headingAnchors: anchors, footnotes: prepared.footnotes)
         let bodyHTML = document.children.map { visitor.visit($0) }.joined()
-        return (extracted.html + bodyHTML, visitor.outline, visitor.hasMermaid)
+        let footnotes = footnoteSection(prepared.footnotes, linkAnchors: Set(anchors))
+        return (extracted.html + bodyHTML + footnotes.html, visitor.outline, visitor.hasMermaid || footnotes.hasMermaid, anchors,
+                visitor.hasMath || footnotes.hasMath)
+    }
+
+    /// 文末的脚注区（GitHub 的结构与 class，样式在 github-markdown.css）：每条脚注的内容按 Markdown 渲染，
+    /// 最后一段末尾接上返回各处引用的 ↩（最后一块不是段落时 ↩ 另起一段）。没有脚注时是空串。
+    private static func footnoteSection(_ footnotes: [MarkdownExtensions.Footnote], linkAnchors: Set<String>) -> (html: String, hasMermaid: Bool, hasMath: Bool) {
+        guard !footnotes.isEmpty else { return ("", false, false) }
+        var items = ""
+        var hasMermaid = false
+        var hasMath = false
+        for footnote in footnotes {
+            let number = footnote.number
+            let backReferences = (1...max(1, footnote.referenceCount)).map { occurrence in
+                let label = occurrence == 1 ? "\(number)" : "\(number)-\(occurrence)"
+                let mark = occurrence == 1 ? "↩" : "↩<sup>\(occurrence)</sup>"
+                return "<a href=\"#fnref-\(label)\" class=\"data-footnote-backref\" aria-label=\"Back to reference \(label)\">\(mark)</a>"
+            }.joined(separator: " ")
+            let document = Document(parsing: footnote.markdown, options: [.disableSmartOpts])
+            let visitor = MarkdownHTMLVisitor(headingAnchors: [], linkAnchors: linkAnchors, footnotes: footnotes)
+            let blocks = Array(document.children)
+            var content = ""
+            if let last = blocks.last as? Paragraph {
+                content = blocks.dropLast().map { visitor.visit($0) }.joined()
+                    + "<p>\(visitor.inlineContent(of: last)) \(backReferences)</p>"
+            } else {
+                content = blocks.map { visitor.visit($0) }.joined() + "<p>\(backReferences)</p>"
+            }
+            hasMermaid = hasMermaid || visitor.hasMermaid
+            hasMath = hasMath || visitor.hasMath
+            items += "<li id=\"fn-\(number)\">\(content)</li>"
+        }
+        let html = "<section class=\"footnotes\" data-footnotes><h2 id=\"footnote-label\" class=\"sr-only\">Footnotes</h2><ol>\(items)</ol></section>"
+        return (html, hasMermaid, hasMath)
+    }
+
+    /// 提示框标题前的图标（GitHub 用的 Octicons，MIT 许可）。
+    fileprivate static func alertIcon(_ kind: MarkdownAlert.Kind) -> String {
+        let (name, path): (String, String)
+        switch kind {
+        case .note:
+            name = "info"
+            path = "M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm8-6.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM6.5 7.75A.75.75 0 0 1 7.25 7h1a.75.75 0 0 1 .75.75v2.75h.25a.75.75 0 0 1 0 1.5h-2a.75.75 0 0 1 0-1.5h.25v-2h-.25a.75.75 0 0 1-.75-.75ZM8 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"
+        case .tip:
+            name = "light-bulb"
+            path = "M8 1.5c-2.363 0-4 1.69-4 3.75 0 .984.424 1.625.984 2.304l.214.253c.223.264.47.556.673.848.284.411.537.896.621 1.49a.75.75 0 0 1-1.484.211c-.04-.282-.163-.547-.37-.847a8.456 8.456 0 0 0-.542-.68c-.084-.1-.173-.205-.268-.32C3.201 7.75 2.5 6.766 2.5 5.25 2.5 2.31 4.863 0 8 0s5.5 2.31 5.5 5.25c0 1.516-.701 2.5-1.328 3.259-.095.115-.184.22-.268.319-.207.245-.383.453-.541.681-.208.3-.33.565-.37.847a.751.751 0 0 1-1.485-.212c.084-.593.337-1.078.621-1.489.203-.292.45-.584.673-.848.075-.088.147-.173.213-.253.561-.679.985-1.32.985-2.304 0-2.06-1.637-3.75-4-3.75ZM5.75 12h4.5a.75.75 0 0 1 0 1.5h-4.5a.75.75 0 0 1 0-1.5ZM6 15.25a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 0 1.5h-2.5a.75.75 0 0 1-.75-.75Z"
+        case .important:
+            name = "report"
+            path = "M0 1.75C0 .784.784 0 1.75 0h12.5C15.216 0 16 .784 16 1.75v9.5A1.75 1.75 0 0 1 14.25 13H8.06l-2.573 2.573A1.458 1.458 0 0 1 3 14.543V13H1.75A1.75 1.75 0 0 1 0 11.25Zm1.75-.25a.25.25 0 0 0-.25.25v9.5c0 .138.112.25.25.25h2a.75.75 0 0 1 .75.75v2.19l2.72-2.72a.749.749 0 0 1 .53-.22h6.5a.25.25 0 0 0 .25-.25v-9.5a.25.25 0 0 0-.25-.25Zm7 2.25v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 9a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"
+        case .warning:
+            name = "alert"
+            path = "M6.457 1.047c.659-1.234 2.427-1.234 3.086 0l6.082 11.378A1.75 1.75 0 0 1 14.082 15H1.918a1.75 1.75 0 0 1-1.543-2.575Zm1.763.707a.25.25 0 0 0-.44 0L1.698 13.132a.25.25 0 0 0 .22.368h12.164a.25.25 0 0 0 .22-.368Zm.53 3.996v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 11a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"
+        case .caution:
+            name = "stop"
+            path = "M4.47.22A.749.749 0 0 1 5 0h6c.199 0 .389.079.53.22l4.25 4.25c.141.14.22.331.22.53v6a.749.749 0 0 1-.22.53l-4.25 4.25A.749.749 0 0 1 11 16H5a.749.749 0 0 1-.53-.22L.22 11.53A.749.749 0 0 1 0 11V5c0-.199.079-.389.22-.53Zm.84 1.28L1.5 5.31v5.38l3.81 3.81h5.38l3.81-3.81V5.31L10.69 1.5ZM8 4a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 8 4Zm0 8a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"
+        }
+        return "<svg class=\"octicon octicon-\(name) mr-2\" viewBox=\"0 0 16 16\" version=\"1.1\" width=\"16\" height=\"16\" aria-hidden=\"true\"><path d=\"\(path)\"></path></svg>"
+    }
+
+    /// 文档里每个标题（任意级别、含引用与列表里的）按出现顺序的 GitHub 锚点。
+    package static func headingAnchors(in document: Document) -> [String] {
+        var generator = GitHubSlug.Generator()
+        var anchors: [String] = []
+        func walk(_ markup: Markup) {
+            if let heading = markup as? Heading {
+                anchors.append(generator.next(for: MarkdownRenderer.anchorText(of: heading)))
+                return
+            }
+            for child in markup.children { walk(child) }
+        }
+        walk(document)
+        return anchors
+    }
+
+    /// `file://` 写法的图片地址改成路径（仍带百分号编码），交给文档基准地址解析；其余原样。
+    package static func imageSource(_ source: String) -> String {
+        guard source.lowercased().hasPrefix("file://"), let url = URL(string: source), url.isFileURL else { return source }
+        return url.absoluteURL.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? source
     }
 
     /// 顶部 YAML frontmatter (`---\n…\n---`) 剥离：命中则解析为 `key → 值` 序列
@@ -179,13 +264,17 @@ package enum MarkdownHTMLRenderer {
     /// 由 WebView 以注入脚本加载（不经 HTML 解析，库里的 `<!--` 之类不会截断页面），加载后调用
     /// 这个函数。`peekyDiagramsReady` 在图全部画完后兑现（不画图时一开始就兑现），跳到标题与
     /// 恢复滚动位置都排在它后面，免得图把内容撑高后位置跑偏。
-    package static func documentHTML(bodyHTML: String, css: String, rendersDiagrams: Bool = false) -> String {
-        """
+    ///
+    /// `mathCSS` 是 KaTeX 的样式（`KaTeXBundle`），排公式时带上；KaTeX 本身同样由 WebView 以注入脚本加载。
+    package static func documentHTML(bodyHTML: String, css: String, rendersDiagrams: Bool = false, mathCSS: String? = nil) -> String {
+        let script = pageScript(rendersDiagrams: rendersDiagrams)
+        return """
         <!doctype html>
         <html>
         <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta http-equiv="Content-Security-Policy" content="\(contentSecurityPolicy(script: script))">
         <style>\(css)</style>
         <style>
         html,body{margin:0}
@@ -193,6 +282,8 @@ package enum MarkdownHTMLRenderer {
         @media (prefers-color-scheme: dark){body{background-color:#0d1117}}
         .markdown-body{box-sizing:border-box;max-width:980px;margin:0 auto;padding:32px 24px}
         .markdown-body img{max-width:100%}
+        .markdown-body .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+        .markdown-body .markdown-alert .markdown-alert-title .octicon{margin-right:8px}
         .markdown-body .peeky-frontmatter{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 16px;padding:12px 16px;margin:0 0 16px;background-color:#f6f8fa;border:1px solid #d0d7de;border-radius:6px;font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;font-size:85%;line-height:1.5}
         .markdown-body .peeky-frontmatter dt.peeky-fm-key,
         .markdown-body .peeky-frontmatter .peeky-fm-nested-key{color:#953800;font-weight:600}
@@ -214,15 +305,47 @@ package enum MarkdownHTMLRenderer {
           .markdown-body .peeky-frontmatter .peeky-fm-dash{color:#8b949e}
         }
         \(rendersDiagrams ? diagramStyle : "")
+        \(mathCSS == nil ? "" : mathStyle)
         </style>
+        \(mathCSS.map { "<style>\($0)</style>" } ?? "")
         </head>
         <body><article class="markdown-body">\(bodyHTML)</article></body>
-        <script>\(rendersDiagrams ? diagramScript : "window.peekyDiagramsReady=Promise.resolve();")
-        function scrollToHeading(n){window.peekyDiagramsReady.then(function(){var e=document.getElementById('heading-'+n);if(e)e.scrollIntoView();});}
-        function peekyScrollTo(y){window.peekyDiagramsReady.then(function(){window.scrollTo(0,y);});}</script>
+        <script>\(script)</script>
         </html>
         """
     }
+
+    /// 页面自己的脚本：图画完的 Promise、按大纲序号与按锚点滚动、恢复滚动位置（画图时再加画图函数）。
+    private static func pageScript(rendersDiagrams: Bool) -> String {
+        """
+        \(rendersDiagrams ? diagramScript : "window.peekyDiagramsReady=Promise.resolve();")
+        function scrollToHeading(n){window.peekyDiagramsReady.then(function(){var e=document.querySelector('[data-heading-index="'+n+'"]');if(e)e.scrollIntoView();});}
+        function scrollToAnchor(id){window.peekyDiagramsReady.then(function(){var e=document.getElementById(id)||document.getElementById(id.toLowerCase())||document.getElementsByName(id)[0];if(e)e.scrollIntoView();});}
+        function peekyScrollTo(y){window.peekyDiagramsReady.then(function(){window.scrollTo(0,y);});}
+        """
+    }
+
+    /// 内容安全策略：脚本只放行页面自己的那一段（按内容哈希），文档里写的 `<script>` 与 `onerror=` 之类的属性
+    /// 不执行——app 的 `peeky-file:` 处理器能读本机图片，不能让文档里的脚本借它读文件。app 注入的脚本
+    /// （选区、查找、mermaid.js）不受页面策略限制。图片可来自本机、data: 与网络；样式允许内联（Mermaid 的 SVG 需要）。
+    private static func contentSecurityPolicy(script: String) -> String {
+        let hash = Data(SHA256.hash(data: Data(script.utf8))).base64EncodedString()
+        return [
+            "default-src 'none'",
+            "img-src \(MarkdownLinkPolicy.documentScheme): data: https: http:",
+            "media-src https: http:",
+            "style-src 'unsafe-inline'",
+            "font-src data:",
+            "script-src 'sha256-\(hash)'",
+            "base-uri 'none'",
+            "form-action 'none'",
+        ].joined(separator: "; ")
+    }
+
+    /// 公式的样式：过宽的独立公式横向滚动，不撑破页面。
+    private static let mathStyle = """
+        .markdown-body .katex-display{overflow-x:auto;overflow-y:hidden;padding:2px 0}
+        """
 
     /// Mermaid 图的样式：画好后藏起源码，图居中、过宽时横向滚动；画不出来时源码下面一行红字说明原因。
     private static let diagramStyle = """
@@ -301,7 +424,7 @@ package enum MarkdownHTMLRenderer {
     /// 链接方括号/URL），供标题大纲标题与图片 alt 文本使用。
     fileprivate static func plainText(of markup: Markup) -> String {
         if let text = markup as? Text {
-            return text.string
+            return MarkdownInline.displayText(text.string)
         }
         if let inlineCode = markup as? InlineCode {
             return inlineCode.code
@@ -322,12 +445,6 @@ package enum MarkdownHTMLRenderer {
         }
         return combined
     }
-
-    /// GFM 裸链接（autolink 扩展）识别：swift-markdown 未接入该 cmark-gfm 扩展，
-    /// `NSDataDetector`（Foundation，无额外依赖）代为识别 http(s)/www/email 片段。
-    fileprivate static let autolinkDetector = try? NSDataDetector(
-        types: NSTextCheckingResult.CheckingType.link.rawValue
-    )
 }
 
 /// Single-pass `MarkupVisitor` that returns each node's HTML representation
@@ -337,8 +454,26 @@ private final class MarkdownHTMLVisitor: MarkupVisitor {
 
     private(set) var outline: [MarkdownOutlineItem] = []
     private(set) var hasMermaid = false
-    private var headingCount = 0
+    private(set) var hasMath = false
+    /// 文档里每个标题按出现顺序的锚点（`MarkdownHTMLRenderer.headingAnchors`）
+    private let headingAnchors: [String]
+    /// 文内 `#…` 链接对得上的锚点（脚注区的访问者拿正文的锚点）
+    private let anchorSet: Set<String>
+    /// 预处理抽出的脚注（原样输出的块里还原记号时查标签）
+    private let footnotes: [MarkdownExtensions.Footnote]
+    private var headingOrdinal = 0
     private var linkDepth = 0
+
+    init(headingAnchors: [String], linkAnchors: Set<String>? = nil, footnotes: [MarkdownExtensions.Footnote] = []) {
+        self.headingAnchors = headingAnchors
+        self.anchorSet = linkAnchors ?? Set(headingAnchors)
+        self.footnotes = footnotes
+    }
+
+    /// 原样输出的内容（缩进代码块、HTML）里的预处理记号还原成原文。
+    private func restored(_ text: String) -> String {
+        MarkdownExtensions.restoringTokens(text, footnotes: footnotes)
+    }
 
     /// `MarkupVisitor.visit(_:)`'s default protocol-extension implementation
     /// is declared `mutating`, which would force every call site (including
@@ -361,16 +496,19 @@ private final class MarkdownHTMLVisitor: MarkupVisitor {
         "<p>\(inlineHTML(paragraph))</p>"
     }
 
+    /// 标题：`id` 是 GitHub 锚点；h1–h4 另带 `data-heading-index`（与 `outline` 下标一致，供大纲跳转）。
     func visitHeading(_ heading: Heading) -> String {
         let inner = inlineHTML(heading)
         let tag = "h\(heading.level)"
+        let anchor = headingOrdinal < headingAnchors.count ? headingAnchors[headingOrdinal] : ""
+        headingOrdinal += 1
+        let idAttribute = " id=\"\(MarkdownHTMLRenderer.escapeAttribute(anchor))\""
 
         guard heading.level <= 4 else {
-            return "<\(tag)>\(inner)</\(tag)>"
+            return "<\(tag)\(idAttribute)>\(inner)</\(tag)>"
         }
 
-        let index = headingCount
-        headingCount += 1
+        let index = outline.count
         outline.append(
             MarkdownOutlineItem(
                 level: heading.level,
@@ -379,20 +517,43 @@ private final class MarkdownHTMLVisitor: MarkupVisitor {
             )
         )
 
-        return "<\(tag) id=\"heading-\(index)\">\(inner)</\(tag)>"
+        return "<\(tag)\(idAttribute) data-heading-index=\"\(index)\">\(inner)</\(tag)>"
     }
 
     func visitBlockQuote(_ blockQuote: BlockQuote) -> String {
+        if let alert = alertHTML(blockQuote) { return alert }
         let inner = blockQuote.children.map { visit($0) }.joined()
         return "<blockquote>\(inner)</blockquote>"
     }
 
+    /// 第一行是 `[!NOTE]` 这类记号的引用块画成 GitHub 的提示框：图标加标题一行（取第一行的纯文字），
+    /// 记号行之后的内容照常渲染。不是提示框时 nil。
+    private func alertHTML(_ blockQuote: BlockQuote) -> String? {
+        guard let first = blockQuote.child(at: 0) as? Paragraph else { return nil }
+        let inlines = Array(first.inlineChildren)
+        let lineEnd = inlines.firstIndex { $0 is SoftBreak || $0 is LineBreak } ?? inlines.count
+        let firstLine = inlines[..<lineEnd].map { MarkdownHTMLRenderer.plainText(of: $0) }.joined()
+        guard let marker = MarkdownAlert.marker(firstLine) else { return nil }
+        var body = ""
+        let rest = inlines.dropFirst(lineEnd + 1)
+        if !rest.isEmpty {
+            body += "<p>\(rest.map { visit($0) }.joined())</p>"
+        }
+        body += blockQuote.children.dropFirst().map { visit($0) }.joined()
+        let title = MarkdownHTMLRenderer.escapeText(marker.title)
+        return "<div class=\"markdown-alert markdown-alert-\(marker.kind.rawValue)\"><p class=\"markdown-alert-title\">\(MarkdownHTMLRenderer.alertIcon(marker.kind))\(title)</p>\(body)</div>"
+    }
+
     func visitCodeBlock(_ codeBlock: CodeBlock) -> String {
-        var code = codeBlock.code
+        var code = restored(codeBlock.code)
         if code.hasSuffix("\n") {
             code.removeLast()
         }
         let escaped = MarkdownHTMLRenderer.escapeText(code)
+        if codeBlock.language?.lowercased() == "math" {
+            hasMath = true
+            return "<div class=\"peeky-math peeky-math-display\">\(escaped)</div>"
+        }
         if MermaidDiagram.isDiagram(language: codeBlock.language) {
             hasMermaid = true
             return "<div class=\"peeky-mermaid\"><pre><code class=\"language-mermaid\">\(escaped)</code></pre></div>"
@@ -404,7 +565,7 @@ private final class MarkdownHTMLVisitor: MarkupVisitor {
     }
 
     func visitHTMLBlock(_ html: HTMLBlock) -> String {
-        html.rawHTML
+        restored(html.rawHTML)
     }
 
     func visitThematicBreak(_ thematicBreak: ThematicBreak) -> String {
@@ -483,11 +644,35 @@ private final class MarkdownHTMLVisitor: MarkupVisitor {
 
     // MARK: - Inline elements
 
+    /// 文字按 `MarkdownInline` 切段：脚注引用是上标编号（链接文字里的只留编号），`[[ ]]`、裸网址是链接，
+    /// `![[图片]]` 是图片，emoji 短码换成 emoji，公式是 `.peeky-math` 元素。
     func visitText(_ text: Text) -> String {
-        guard linkDepth == 0 else {
-            return MarkdownHTMLRenderer.escapeText(text.string)
-        }
-        return autolinkedHTML(for: text.string)
+        MarkdownInline.segments(text.string, linksAllowed: linkDepth == 0).map { segment in
+            switch segment {
+            case let .text(text):
+                return MarkdownHTMLRenderer.escapeText(text)
+            case let .footnoteReference(number, occurrence):
+                guard linkDepth == 0 else { return "<sup>\(number)</sup>" }
+                let id = occurrence == 1 ? "fnref-\(number)" : "fnref-\(number)-\(occurrence)"
+                return "<sup><a href=\"#fn-\(number)\" id=\"\(id)\" data-footnote-ref aria-describedby=\"footnote-label\">\(number)</a></sup>"
+            case let .link(destination, text):
+                return "<a href=\"\(MarkdownHTMLRenderer.escapeAttribute(inPageHref(destination)))\">\(MarkdownHTMLRenderer.escapeText(text))</a>"
+            case let .image(source, alt):
+                return "<img src=\"\(MarkdownHTMLRenderer.escapeAttribute(source))\" alt=\"\(MarkdownHTMLRenderer.escapeAttribute(alt))\">"
+            case let .math(tex, display):
+                hasMath = true
+                let classes = display ? "peeky-math peeky-math-display" : "peeky-math"
+                return "<span class=\"\(classes)\">\(MarkdownHTMLRenderer.escapeText(tex))</span>"
+            }
+        }.joined()
+    }
+
+    /// 文内 `#…` 地址改成对上的标题锚点；对不上或不是文内地址时原样。
+    private func inPageHref(_ destination: String) -> String {
+        guard destination.hasPrefix("#"),
+              let anchor = GitHubSlug.resolve(String(destination.dropFirst()), among: anchorSet)
+        else { return destination }
+        return "#" + anchor
     }
 
     func visitSoftBreak(_ softBreak: SoftBreak) -> String {
@@ -499,7 +684,7 @@ private final class MarkdownHTMLVisitor: MarkupVisitor {
     }
 
     func visitInlineHTML(_ inlineHTML: InlineHTML) -> String {
-        inlineHTML.rawHTML
+        restored(inlineHTML.rawHTML)
     }
 
     func visitInlineCode(_ inlineCode: InlineCode) -> String {
@@ -527,12 +712,12 @@ private final class MarkdownHTMLVisitor: MarkupVisitor {
         let inner = inlineHTML(link)
         linkDepth -= 1
 
-        return "<a href=\"\(MarkdownHTMLRenderer.escapeAttribute(destination))\">\(inner)</a>"
+        return "<a href=\"\(MarkdownHTMLRenderer.escapeAttribute(inPageHref(destination)))\">\(inner)</a>"
     }
 
     func visitImage(_ image: Image) -> String {
         let alt = MarkdownHTMLRenderer.plainText(of: image)
-        let source = image.source ?? ""
+        let source = MarkdownHTMLRenderer.imageSource(image.source ?? "")
         return "<img src=\"\(MarkdownHTMLRenderer.escapeAttribute(source))\" alt=\"\(MarkdownHTMLRenderer.escapeAttribute(alt))\">"
     }
 
@@ -540,6 +725,11 @@ private final class MarkdownHTMLVisitor: MarkupVisitor {
 
     private func inlineHTML<Container: InlineContainer>(_ container: Container) -> String {
         container.inlineChildren.map { self.visit($0) }.joined()
+    }
+
+    /// 段落的行内内容（不带 `<p>`），脚注区接 ↩ 用。
+    func inlineContent(of paragraph: Paragraph) -> String {
+        inlineHTML(paragraph)
     }
 
     private func alignmentAttribute(_ alignment: Table.ColumnAlignment?) -> String {
@@ -550,49 +740,5 @@ private final class MarkdownHTMLVisitor: MarkupVisitor {
         case .right: return " align=\"right\""
         @unknown default: return ""
         }
-    }
-
-    /// Splits a plain-text run on bare http(s)/www/email spans (GFM's
-    /// autolink extension, which swift-markdown's parser doesn't attach) and
-    /// wraps each detected span in `<a href="{url}">{url}</a>`, matching the
-    /// styling an explicit `[text](url)` link gets.
-    private func autolinkedHTML(for string: String) -> String {
-        guard let detector = MarkdownHTMLRenderer.autolinkDetector, !string.isEmpty else {
-            return MarkdownHTMLRenderer.escapeText(string)
-        }
-
-        let nsString = string as NSString
-        let fullRange = NSRange(location: 0, length: nsString.length)
-        let matches = detector.matches(in: string, range: fullRange)
-
-        guard !matches.isEmpty else {
-            return MarkdownHTMLRenderer.escapeText(string)
-        }
-
-        var result = ""
-        var cursor = 0
-        for match in matches {
-            guard match.range.location >= cursor, match.range.length > 0 else { continue }
-
-            if match.range.location > cursor {
-                let plainRange = NSRange(location: cursor, length: match.range.location - cursor)
-                result += MarkdownHTMLRenderer.escapeText(nsString.substring(with: plainRange))
-            }
-
-            let linkText = nsString.substring(with: match.range)
-            let href = match.url?.absoluteString ?? linkText
-            let escapedURL = MarkdownHTMLRenderer.escapeAttribute(href)
-            let escapedText = MarkdownHTMLRenderer.escapeText(linkText)
-            result += "<a href=\"\(escapedURL)\">\(escapedText)</a>"
-
-            cursor = match.range.location + match.range.length
-        }
-
-        if cursor < nsString.length {
-            let remainderRange = NSRange(location: cursor, length: nsString.length - cursor)
-            result += MarkdownHTMLRenderer.escapeText(nsString.substring(with: remainderRange))
-        }
-
-        return result
     }
 }

@@ -12,6 +12,7 @@ Peeky 是 macOS 上的只读文件预览器，解决用 IDE 打开 AI 产出的�
 - 从终端 `peek path`、`peek path:line`、`peek path:line:col` 打开文件并跳到指定行、指定列。
 - 在终端里运行 `peek` 时，直接在当前终端（比如 Ghostty 或 kitty 的分栏）里打开终端版，不另开窗口：Markdown、JSON、源码照样排版着色，左侧有文件树和大纲，按 `q` 退出回到命令行。`peek --app` 打开 app 窗口。
 - Markdown 用 swift-markdown 解析成 HTML，在 WKWebView 中以 github-markdown.css 呈现，样式与 GitHub 一致；解析 YAML frontmatter 并单独渲染，提取 h1–h4 作为文档大纲。
+- 支持脚注、`> [!NOTE]` 提示框、emoji 短码、裸网址自动链接、数学公式（KaTeX 排版）和 Mermaid 图，也可以显示本机图片。另外支持几种 GitHub 不认、但 Obsidian 笔记和 AI 生成的文档里常见的写法（写进文档即生效，不用设置）：`\(…\)` / `\[…\]` 公式、`[[笔记名]]` 双中括号链接、`:::tip` 冒号提示框。点击指向本机 Markdown 文件的链接时，Peeky 打开该文件；链接带有标题锚点时，再跳转到对应标题。
 - JSON 与 JSONL 缩进格式化，对键、字符串、数字、布尔、null、标点做词法高亮；JSONL 解析失败的行原样保留并标出。
 - 源码语法高亮，覆盖 9 种语言，主题为 VS Code Dark Modern。
 - XML 与 plist 缩进格式化后显示。
@@ -88,6 +89,7 @@ peek --dev path/to/file    # 打开源码装的 dev 版
 - 按 `/` 输入搜索词、回车搜索（不区分英文大小写），`n` / `N` 跳到下一处 / 上一处，`Esc` 清掉高亮；Markdown 搜的是显示出来的文字。几十 MB 的文件也在后台边搜边显示。
 - 可以同时开多个文件：在侧栏文件树里打开的文件都留着，`[` / `]` 切换，`x` 关掉当前文件，各自停在原来的位置。侧栏第一页 Open（按 `1`）列出打开的文件，下面是最近打开的文件，与 Peeky app 的 Open Recent 是同一份记录。
 - 文件被外部改写后自动重读，停在原来的行；侧栏文件树随磁盘变化同步。
+- 终端版与 app 支持相同的脚注、提示框、emoji 短码和 `[[笔记名]]` 链接语法；回车打开光标所在行的第一个链接，本机的 Markdown 文件在新标签里打开并停在对应标题。行内公式显示成 Unicode 文字（`x^2` 显示为 `x²`）；在 kitty 和 Ghostty 里，单独成段的公式画成图片。
 - 配色跟随终端的明暗。Markdown 的一级、二级标题显示为大字：kitty 里是放大的文字，Ghostty 里画成图片，两种都能在终端版里选中复制（Ghostty 自己的 Shift + 拖选复制不到画成图的标题）；其它终端用粗体和颜色区分。
 - 在 kitty 和 Ghostty 里，Markdown 中单独成段的本地图片（相对路径或绝对路径）直接显示成图片，宽度不超过正文、高度不超过 30 行；连着写在同一段里的几张图一张接一张往下排。图片说明（`![说明](a.png)` 方括号里的字）显示在图的上方。网络图片、SVG 和夹在文字中间的图仍显示为「[图片] 说明」。
 - 输出不是终端时（`peek-tui file.md | cat`）直接输出排好版的纯文字。
@@ -140,7 +142,7 @@ Peeky.app 在 Info.plist 中注册为下列文件类型的查看器（`LSHandler
 
 | 格式 | 扩展名 | 处理方式 |
 |---|---|---|
-| Markdown | `.md` `.markdown` `.mdown` `.mkd` | swift-markdown 解析成 HTML，WKWebView + github-markdown.css 渲染；提取 h1–h4 作为大纲；YAML frontmatter 剥离后单独渲染 |
+| Markdown | `.md` `.markdown` `.mdown` `.mkd` | swift-markdown 解析成 HTML，WKWebView + github-markdown.css 渲染；提取 h1–h4 作为大纲；提取文档开头的 YAML 元数据块（frontmatter）并单独渲染；支持显示脚注、提示框、公式、Mermaid 图和本机图片 |
 | JSON | `.json` | `JSONSerialization` 缩进格式化，对键、字符串、数字、bool、null、标点做词法高亮；解析失败标注 "Invalid JSON" 并保留原文 |
 | JSONL | `.jsonl` `.ndjson` | 逐行格式化；解析失败的行原样保留并标出 |
 | YAML | `.yaml` `.yml` | 原文显示，shiki 语法高亮 |
@@ -203,7 +205,7 @@ swift build --product PeekyTests && ./.build/debug/PeekyTests
 ```
 Sources/Peeky/                    入口 main.swift
 Sources/PeekyCore/                不依赖 AppKit 的格式化、解析、高亮、文件树逻辑
-Sources/PeekyCore/Resources/      shiki-bundle.js、github-markdown.css
+Sources/PeekyCore/Resources/      shiki-bundle.js、github-markdown.css、mermaid.min.js、katex.min.js、katex.min.css
 Sources/PeekyKit/                 AppKit / WebKit 界面：窗口、视图、控制器
 Sources/PeekTUI/                  终端版界面：输入解析、排版、侧栏、画面差异输出
 Sources/peek-tui/                 终端版入口

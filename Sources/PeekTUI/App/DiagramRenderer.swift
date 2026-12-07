@@ -2,8 +2,9 @@ import Darwin
 import Foundation
 import PeekyCore
 
-/// 终端版画 Mermaid 图：交给辅助程序 `peeky-mermaid`（终端版不依赖 WebKit，mermaid.js 要靠浏览器排版
-/// 量字）。PNG 放在每个进程一个的临时目录里，退出时删掉。
+/// 终端版画 Mermaid 图与独立公式：交给辅助程序 `peeky-mermaid`（终端版不依赖 WebKit，mermaid.js 与 KaTeX
+/// 要靠浏览器排版量字）。源码文件的扩展名告诉它画哪种（`.mmd` 图、`.tex` 公式）。PNG 放在每个进程一个的
+/// 临时目录里，退出时删掉。
 enum DiagramRenderer {
     static let helperName = "peeky-mermaid"
 
@@ -40,7 +41,7 @@ enum DiagramRenderer {
             if !pending.isEmpty {
                 var arguments = ["--appearance", appearance == .dark ? "dark" : "light"]
                 for source in pending {
-                    let input = directory.appendingPathComponent("\(source.key).mmd")
+                    let input = directory.appendingPathComponent("\(source.key).\(source.kind == .math ? "tex" : "mmd")")
                     try? source.code.write(to: input, atomically: true, encoding: .utf8)
                     arguments += [input.path, pngURL(source).path]
                 }

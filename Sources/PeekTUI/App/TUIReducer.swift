@@ -30,6 +30,15 @@ package enum TUIEvent: Equatable, Sendable {
     case imagesProbed([String: PixelSize], generation: Int)
     /// Mermaid 图画好了（画不出来的尺寸是 `PixelSize.unreadable`），按 `MarkdownDiagramSource.key`
     case diagramsRendered([String: MermaidImage], generation: Int)
+    /// 链接指向的本机路径查过了：不存在、是目录还是文件
+    case linkedFileInspected(path: String, anchor: String?, kind: LinkedFileKind)
+}
+
+/// 链接指向的本机路径是什么。
+package enum LinkedFileKind: Equatable, Sendable {
+    case missing
+    case directory
+    case file
 }
 
 /// reducer 产出的副作用，由 `TUIRuntime` 执行。
@@ -77,6 +86,8 @@ package enum TUIEffect: Equatable, Sendable {
     case probeImages(paths: [String], generation: Int)
     /// 请 app 包里的 Peeky 把 mermaid 源码画成 PNG，结果以 `.diagramsRendered` 送回
     case renderDiagrams([MarkdownDiagramSource], generation: Int)
+    /// 查链接指向的本机路径在不在、是不是目录，结果以 `.linkedFileInspected` 送回
+    case inspectLinkedFile(path: String, anchor: String?)
 }
 
 /// 纯函数：根据事件更新状态，返回要执行的副作用。
@@ -160,6 +171,8 @@ package enum TUIReducer {
             document.imageSizes.merge(sizes) { _, new in new }
             state.document = .loaded(document)
             return relayoutMarkdownIfNeeded(state)
+        case let .linkedFileInspected(path, anchor, kind):
+            return followLinkedFile(path: path, anchor: anchor, kind: kind, state: &state)
         case let .diagramsRendered(images, generation):
             guard generation == state.generation, case var .loaded(document) = state.document else { return [] }
             document.diagramImages.merge(images) { _, new in new }
@@ -342,6 +355,10 @@ package enum TUIReducer {
                     viewport.jump(to: document.line(forSourceLine: target - 1), lineCount: layout.lineCount, height: height, rows: layout.rows)
                 }
                 state.targetLine = nil
+            }
+            if let anchor = state.targetAnchor, !document.formattingPending {
+                state.targetAnchor = nil
+                jumpToAnchor(anchor, state: &state)
             }
         }
         // 读文件期间明暗变了时按新明暗重排；有搜索词时在新内容里重搜
@@ -538,22 +555,65 @@ package enum TUIReducer {
         return position.line
     }
 
-    /// 回车：打开光标行上的第一个链接。文档内锚点（`#…`）跳到对应标题，其余交给系统打开。
+    /// 回车：打开光标行上的第一个链接。本文的锚点（`#…`，或指向本文件自己带锚点的路径）跳到对应标题；
+    /// 其余本机路径先交后台查在不在、是不是目录（结果回到 `followLinkedFile`）；带 scheme 的地址交系统打开。
     private static func activateLink(state: inout TUIState) -> [TUIEffect] {
         guard case let .loaded(document) = state.document, let rows = document.markdown?.rows,
               state.viewport.cursor < rows.count, let target = rows[state.viewport.cursor].links.first
         else { return [] }
-        guard target.hasPrefix("#") else {
-            return [.open(target: target, baseDirectory: document.baseDirectory)]
-        }
-        let fragment = String(target.dropFirst())
-        let anchor = (fragment.removingPercentEncoding ?? fragment).lowercased()
-        if let row = rows.firstIndex(where: { $0.anchor == anchor }) {
-            withLayout(&state) { viewport, layout, height in
-                viewport.moveCursor(to: row, lineCount: layout.lineCount, height: height, rows: layout.rows)
+        switch MarkdownLinkTarget.classify(target, documentDirectory: document.baseDirectory) {
+        case let .anchor(fragment):
+            jumpToAnchor(fragment, state: &state)
+            return []
+        case let .localFile(path, anchor):
+            if let anchor, path == state.activeFile?.standardizedFileURL.path {
+                jumpToAnchor(anchor, state: &state)
+                return []
             }
+            return [.inspectLinkedFile(path: path, anchor: anchor)]
+        case .external:
+            return [.open(target: target, baseDirectory: document.baseDirectory)]
+        case .unresolvable:
+            return []
         }
-        return []
+    }
+
+    /// 链接指向的本机路径查过了：文本类文件开新标签（已经开着就切过去）并跳到锚点，读入前先记下锚点；
+    /// 目录、图片、PDF 等交系统默认程序；不存在时提示。
+    private static func followLinkedFile(path: String, anchor: String?, kind: LinkedFileKind, state: inout TUIState) -> [TUIEffect] {
+        let url = URL(fileURLWithPath: path, isDirectory: kind == .directory)
+        switch kind {
+        case .missing:
+            return [showToast("找不到文件 \(url.lastPathComponent)", state: &state)]
+        case .directory:
+            return [.open(target: url.absoluteString, baseDirectory: nil)]
+        case .file:
+            guard MarkdownLinkTarget.destination(for: url, isDirectory: false) == .peeky else {
+                return [.open(target: url.absoluteString, baseDirectory: nil)]
+            }
+            let effects = openFile(url, state: &state)
+            if let anchor {
+                if case let .loaded(document) = state.document, !document.formattingPending {
+                    jumpToAnchor(anchor, state: &state)
+                } else {
+                    state.targetAnchor = anchor
+                }
+            }
+            return effects
+        }
+    }
+
+    /// 光标跳到锚点所在的行：标题、脚注（`fn-1`）或正文里的脚注引用（`fnref-1`）。
+    /// 按 `GitHubSlug.resolve` 对（原样、小写、按规则转换都认）；对不上时不动。
+    private static func jumpToAnchor(_ fragment: String, state: inout TUIState) {
+        guard case let .loaded(document) = state.document, let rows = document.markdown?.rows else { return }
+        let anchors = Set(rows.compactMap(\.anchor) + rows.flatMap(\.footnoteAnchors))
+        guard let anchor = GitHubSlug.resolve(fragment, among: anchors),
+              let row = rows.firstIndex(where: { $0.anchor == anchor || $0.footnoteAnchors.contains(anchor) })
+        else { return }
+        withLayout(&state) { viewport, layout, height in
+            viewport.jump(to: row, lineCount: layout.lineCount, height: height, rows: layout.rows)
+        }
     }
 
     private static func moveByKey(_ press: KeyPress, viewport: inout Viewport, lineCount: Int, height: Int, rows: (Int) -> Int) {

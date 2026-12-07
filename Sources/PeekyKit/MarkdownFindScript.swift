@@ -65,6 +65,8 @@ enum MarkdownFindScript {
                 var node = walker.currentNode;
                 var parent = node.parentElement;
                 if (!parent || SKIP_TAGS.has(parent.tagName)) { continue; }
+                // KaTeX 公式里藏着一份读屏用的 MathML，不算进查找（看得见的那份照算）
+                if (parent.closest('.katex-mathml')) { continue; }
                 if (!node.data.trim() && !parent.closest('pre')) { continue; }
                 if (!isRendered(parent, renderedCache)) { continue; }
                 var block = blockOf(parent, blockCache);

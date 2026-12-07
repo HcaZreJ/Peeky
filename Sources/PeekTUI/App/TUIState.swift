@@ -326,6 +326,8 @@ package struct OpenTab: Equatable, Sendable {
     package var wrapsLines = true
     /// 打开时带的行号（1 起算），文档读入后应用一次。
     package var targetLine: Int?
+    /// 从别的文件的链接点过来时带的锚点（`#` 后面的部分），文档读入后跳到对应标题一次。
+    package var targetAnchor: String?
     /// 这个文件最近一次读入的代际；迟到的异步结果代际不符时丢弃。
     package var generation: Int
     /// 正在重读：新内容到达后视口按它对回。
@@ -469,6 +471,11 @@ package struct TUIState: Equatable, Sendable {
     package var targetLine: Int? {
         get { activeTab?.targetLine }
         set { if let index = activeTabIndex { tabs[index].targetLine = newValue } }
+    }
+
+    package var targetAnchor: String? {
+        get { activeTab?.targetAnchor }
+        set { if let index = activeTabIndex { tabs[index].targetAnchor = newValue } }
     }
 
     package var reloadAnchor: ReloadAnchor? {
