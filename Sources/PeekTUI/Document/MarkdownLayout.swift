@@ -331,6 +331,43 @@ package enum MarkdownLayout {
         case lineBreak
     }
 
+    /// 段落里的一张图，可以外面包一层链接。
+    private struct ParagraphImage {
+        /// 段落的直接子节点：图本身，或包着图的链接
+        let node: Markup
+        let image: Image
+        /// 外面包的链接地址
+        let target: String?
+
+        /// 段落子节点是一张图（或只包着一张图的链接）时成立。
+        init?(_ node: Markup) {
+            if let image = node as? Image {
+                self.init(node: node, image: image, target: nil)
+            } else if let link = node as? Link, link.childCount == 1, let image = link.child(at: 0) as? Image {
+                self.init(node: node, image: image, target: link.destination)
+            } else {
+                return nil
+            }
+        }
+
+        private init(node: Markup, image: Image, target: String?) {
+            self.node = node
+            self.image = image
+            self.target = target
+        }
+    }
+
+    /// 图片段落切成的段：排成图的一张图，或按文字排的一串节点（排不成图的图与它们之间的分隔）。
+    private enum ImageParagraphSegment {
+        case image(ParagraphImage, path: String, size: PixelSize)
+        case text([Markup])
+
+        var isImage: Bool {
+            if case .image = self { return true }
+            return false
+        }
+    }
+
     private struct Builder {
         let theme: MarkdownTheme
         let codeTokens: [Int: [[HighlightedToken]]]
@@ -378,7 +415,7 @@ package enum MarkdownLayout {
             case let heading as Heading:
                 return self.heading(heading, width: width)
             case let paragraph as Paragraph:
-                if let lines = blockImage(paragraph, width: width, sourceLine: line) { return lines }
+                if let lines = imageParagraph(paragraph, width: width) { return lines }
                 return wrapInline(Array(paragraph.children), style: .plain, width: width, sourceLine: line)
             case let list as UnorderedList:
                 return self.list(Array(list.listItems), ordered: nil, width: width)
@@ -409,27 +446,81 @@ package enum MarkdownLayout {
             return path
         }
 
-        /// 单独成段的本地图片（可以外面包一层链接）排成占位符行；尺寸还没读到、读不了，或段落里
-        /// 不止一张图时返回 nil，按文字显示。第一行复制成「[图片] 说明」并带链接，其余行是装饰。
-        mutating func blockImage(_ paragraph: Paragraph, width: Int, sourceLine line: Int) -> [Line]? {
+        /// 只由图片组成的段落（图片之间只有空白与换行，图片可以外面包一层链接）：读到尺寸的本地图片排成
+        /// 占位符行，一张接一张往下排，各自上方一行说明，图与图之间空一行；其余的图按文字排在原处。
+        /// 段落里有文字，或者一张图也排不成（尺寸还没读到、网络图片）时返回 nil，整段按文字显示。
+        mutating func imageParagraph(_ paragraph: Paragraph, width: Int) -> [Line]? {
             guard let images else { return nil }
-            let children = paragraph.children.filter { child in
-                if child is SoftBreak { return false }
-                if let text = child as? Text { return !text.string.allSatisfy(\.isWhitespace) }
-                return true
+            var segments: [ImageParagraphSegment] = []
+            var pendingText: [Markup] = []
+            for child in paragraph.children {
+                if Self.separatesImages(child) {
+                    pendingText.append(child)
+                    continue
+                }
+                guard let picture = ParagraphImage(child) else { return nil }
+                guard let source = picture.image.source, let path = recordImage(source),
+                      let size = images.sizes[path], !size.isEmpty
+                else {
+                    pendingText.append(child)
+                    continue
+                }
+                segments.append(.text(pendingText))
+                segments.append(.image(picture, path: path, size: size))
+                pendingText = []
             }
-            guard children.count == 1 else { return nil }
-            var node: Markup = children[0]
-            var target: String?
-            if let link = node as? Link, link.childCount == 1, let inner = link.child(at: 0) as? Image {
-                target = link.destination
-                node = inner
+            segments.append(.text(pendingText))
+            guard segments.contains(where: \.isImage) else { return nil }
+
+            var groups: [[Line]] = []
+            for segment in segments {
+                switch segment {
+                case let .image(picture, path, size):
+                    groups.append(captionedImageLines(picture, path: path, size: size, context: images, width: width))
+                case let .text(nodes):
+                    let text = Self.trimmingSeparators(nodes)
+                    guard let first = text.first else { continue }
+                    groups.append(wrapInline(text, style: .plain, width: width, sourceLine: sourceLine(first)))
+                }
             }
-            guard let image = node as? Image, let source = image.source, let path = recordImage(source),
-                  let size = images.sizes[path], !size.isEmpty
-            else { return nil }
-            let alt = image.children.compactMap { ($0 as? Text)?.string }.joined()
-            return imageLines(path: path, size: size, context: images, width: width, copyText: "[图片] " + (alt.isEmpty ? source : alt), link: target ?? source, sourceLine: line)
+            return groups.enumerated().flatMap { index, group in
+                index == 0 ? group : [Line(spans: [], sourceLine: group[0].sourceLine)] + group
+            }
+        }
+
+        /// 一张图：说明非空时上方先排说明（灰字、按正文宽折行、只显示不复制），再排占位符行；
+        /// 图的第一行复制成「[图片] 说明」（没有说明时是图片地址）。说明行与图的第一行都带链接
+        /// （外面包了链接时是链接地址，否则是图片地址）。
+        func captionedImageLines(_ picture: ParagraphImage, path: String, size: PixelSize, context: MarkdownImageContext, width: Int) -> [Line] {
+            let source = picture.image.source ?? ""
+            let alt = picture.image.children.compactMap { ($0 as? Text)?.string }.joined()
+            let link = picture.target ?? source
+            let line = sourceLine(picture.node)
+            let captionStyle = CellStyle(foreground: theme.muted)
+            let caption = alt.isEmpty ? [] : WrapEngine.wrap([StyledSpan(text: alt, style: captionStyle)], width: width).enumerated().map { index, row in
+                Line(
+                    spans: row.map { StyledSpan.decoration($0.text, style: $0.style) },
+                    sourceLine: line,
+                    links: index == 0 ? [link] : []
+                )
+            }
+            let copyText = "[图片] " + (alt.isEmpty ? source : alt)
+            return caption + imageLines(path: path, size: size, context: context, width: width, copyText: copyText, link: link, sourceLine: line)
+        }
+
+        /// 图片段落里图与图之间可以有的东西：软换行、硬换行、只有空白的文字。
+        static func separatesImages(_ markup: Markup) -> Bool {
+            if markup is SoftBreak || markup is LineBreak { return true }
+            if let text = markup as? Text { return text.string.allSatisfy(\.isWhitespace) }
+            return false
+        }
+
+        /// 去掉首尾的分隔（软换行、空白），中间的保留：几张连写的网络图片仍按原样排成一行文字。
+        static func trimmingSeparators(_ nodes: [Markup]) -> [Markup] {
+            guard let first = nodes.firstIndex(where: { !separatesImages($0) }),
+                  let last = nodes.lastIndex(where: { !separatesImages($0) })
+            else { return [] }
+            return Array(nodes[first...last])
         }
 
         /// mermaid 代码块（有图片条件时）：记下要画的源码；图已画好时排成占位符行，复制得到 Mermaid 源码。
