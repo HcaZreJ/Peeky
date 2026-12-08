@@ -5,7 +5,7 @@
 ## 文档地图
 | 文档 | 内容契约 |
 |---|---|
-| [PROJECT.md](PROJECT.md) | 项目目的、功能清单与当前状态、核心 data model、模块地图 |
+| [PROJECT.md](PROJECT.md) | 项目目的、功能清单、核心 data model、模块地图 |
 | [PATTERNS.md](PATTERNS.md) | 设计范式：functional-core 约定、模块边界、命名、性能预算、测试约定 |
 | [TECHSTACK.md](TECHSTACK.md) | 语言/运行时、零依赖原则、目录结构、构建产物 |
 | [DEVFLOW.md](DEVFLOW.md) | 构建/运行/打包命令、分支策略、验收清单 |

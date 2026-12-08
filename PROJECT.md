@@ -3,35 +3,33 @@
 ## 目的
 Peeky 是 macOS 上的原生只读文件查看器，面向从终端触发的开发者工作流：`peek path[:line[:column]]` 打开文件并跳到指定行。支持 Markdown、JSON、JSONL、源码（9 种语言的 shiki 语法高亮）、XML、plist、YAML 等格式；侧栏能识别 `.git` / `.hg` / `.svn`，支持浏览当前代码仓库。在终端里运行 `peek` 时直接在当前终端分栏里打开终端版（`peek-tui`），不另开窗口、不和终端抢前台；`peek --app` 打开 app 窗口。本 repo 是 `zhangzhejian/Peeky` 的 fork。
 
-## 功能清单与状态
-| 功能 | 状态 |
-|---|---|
-| 多窗口 + 每窗口多 tab；打开新文件时复用当前 key window；⌘W 关闭当前文件（窗口已无文件时关闭窗口），⇧⌘W 关闭窗口 | ✅ |
-| `peeky://open` URL scheme + CLI `path:line[:column]` 支持行列跳转 | ✅ |
-| 侧栏文件树：`RepoRoot` 识别代码仓库根，`DirectoryLister` 按需枚举一级子项 | ✅ |
-| 文件树与磁盘保持同步：FSEvents 监听树根，已展开目录的内容一变就地重列、最前 tab 的文件内容一变就地重读（留在原阅读位置）；展开某目录、⌘R（View 菜单 Refresh from Disk）同样触发对账。刷新范围收窄到「此刻看得见的东西」——没展开的目录与后台 tab 的文件走惰性，各自在展开时 / 切过去时才对账 | ✅ |
-| 侧栏三个 tab（Open / Files / Contents）单选切换；Markdown 无大纲时 Contents 置灰回退 Files；选择通过 UserDefaults 持久化 | ✅ |
-| `peek` shell 包装（`bin/peek`），`build-app.sh --install` 一并部署到 `~/Applications` 与 `~/.local/bin` | ✅ |
-| Markdown：swift-markdown 解析为 HTML（`MarkdownHTMLRenderer`），WKWebView 用 github-markdown.css 渲染；支持 GitHub 风格的 Markdown（GFM），包括表格、任务列表、嵌套引用、围栏代码块、标题和分隔线；侧栏大纲支持点击跳转；标题锚点按 GitHub 的规则生成，`[见第二节](#第二节)` 这类页内链接可以跳转到对应标题；正文里的本机图片（相对路径、绝对路径、`file://`）直接显示；点击指向本机文本文件（含 `.md`）的链接时，Peeky 打开文件，链接带有 `#标题` 时再跳转到对应标题；目录、其他本机文件和网址由系统默认程序打开，当前预览继续显示原文件；` ```mermaid ` 代码块画成图（mermaid.js 11.17.2，只在文档含图时加载；图随系统切换浅色或深色外观，并在外观切换后重新绘制；语法错误时保留源码并写出原因）；代码块内语法高亮的开发进展见 issue #16 | ✅ |
-| JSON / JSONL：缩进格式化 + 词法高亮（键 / 字符串 / 数字 / bool / null / 标点）+ ⌘C 选中复制；可视区惰性上色（`NSLayoutManager` 临时属性，只处理屏幕可见行），大文件不阻塞；跟随系统明暗；JSONL 解析失败的行以红色标注 | ✅ |
-| JSON / JSONL 交互：gutter 折叠三角（对象和数组点击折叠/展开，行号连续）、折叠占位符 `⟷`、缩进虚线导轨、底部状态栏（行、列、选中字符数、文件大小，坐标以源文件为准）、双击选中整个 element、折叠状态下复制展开为完整 JSON；折叠映射与坐标计算是纯函数模块（`JSONFoldMap` / `JSONFoldComposer`），配色新增 7 个语义 token 到 `PeekyTheme` | ✅ |
-| JSON / JSONL 节点路径：光标所在行的 jq 路径常驻显示在底部状态栏（超 60 字符中段省略），选区浮动 "jq path" chip 一键复制——点击复制 jq 表达式（`.users[0].user.phone`，可直接 `jq '<粘贴>' file.json`），⌥ 点击复制点分形态（`users.0.user.phone`）；逐行路径索引是纯函数模块 `JSONPathMap`（父指针树，避免逐行物化路径数组），仅在 JSON 结构解析成功时建立，语法错误的文件不显示推测路径 | ✅ |
-| 源码语法高亮：JavaScriptCore + shiki，VS Code Dark Modern 主题，覆盖 16 个扩展名（py / ts / js / mjs / cjs / json / yaml / yml / toml / sh / bash / zsh / swift / ini / conf / config）；流式分块高亮 + 启动预热；超过 1.5M UTF-16 字符时回退为等宽原文 | ✅ |
-| 行号 gutter（`NSRulerView`，只渲染可视区；软换行的续行不编号）；全文可选中 ⌘C | ✅ |
-| Markdown 扩展写法（app 与终端版用同一套识别规则）：GitHub 支持的脚注 `[^x]`（正文显示可点击的上标编号，文末列出脚注内容；点击每条脚注末尾的 ↩ 可返回正文中的引用位置）、提示框 `> [!NOTE]`、`[!TIP]`、`[!IMPORTANT]`、`[!WARNING]`、`[!CAUTION]` 五种、emoji 短码 `:rocket:`、裸网址（正文里没用 `[文字](网址)` 包起来的网址）与邮箱自动成链接、数学公式（`$…$`、`$$…$$`、` ```math `）；另外支持三种 GitHub 不支持、本机文档常见的写法：`\(…\)` / `\[…\]` 公式、`[[名字]]` 双中括号链接（打开同目录的 `名字.md`，`![[图.png]]` 显示图片）、`:::tip 标题` … `:::` 冒号提示框（`tip` 处可填写上述五种提示框的类型名称，也支持笔记软件 Obsidian 使用的提示框类型别名，例如 `info` 对应 NOTE，`danger` 对应 CAUTION）。app 里的公式用 KaTeX 0.19.1 排版，只在文档含公式时加载；终端版的行内公式转成 Unicode 文字（`x^2` 显示为 `x²`），单独成段的公式在 kitty / Ghostty 里由辅助程序 `peeky-mermaid`（原来画 Mermaid 图，现在也画公式）画成图，其他终端显示公式原文。金额（如 `$5`）、表头中的 `($)` 和 Excel 区域引用（如 `$B:$E`）均按普通文字显示 | ✅ |
-| 终端版链接与 HTML：按回车键打开光标所在行的第一个链接。链接为 `#标题` 时，跳转到本文中的对应标题，`#` 后面也可以直接填写标题原文；本机文本文件开新标签并跳到 `#标题`，目录与其他本机文件交系统打开，文件不存在时提示「找不到文件」；脚注引用在终端版显示成 `[n]`（n 是编号），回车跳到文末那条来源，文末每条开头的 `[n]` 跳回正文。Markdown 里的 HTML 标签转成文字：注释与脚本不显示，`<br>` 换行，`<details>` 显示「▸ 摘要」一行和里面的内容，`<img>` 显示「[图片] 说明」，其余标签只留文字 | ✅ |
-| 文件内查找（⌘F）：Edit ▸ Find 子菜单（Find… ⌘F / Find Next ⌘G / Find Previous ⇧⌘G / Use Selection for Find ⌘E）；内容区顶部展开查找栏（搜索框、计数「3 of 12」/「No matches」、上一个 / 下一个、Done），边打字边查，所有匹配项使用同一种高亮颜色，当前匹配项使用另一种颜色，内容区自动滚动，将当前匹配项显示在可视区域距顶部约三分之一的位置；按 Enter 跳转到下一个匹配项，按 ⇧Enter 跳转到上一个匹配项，到达首尾后循环跳转，按 Esc 或点击 Done 收起查找栏后，当前匹配项的文字保持选中。不分大小写；搜索词里的空格匹配正文任意一段空白（Markdown 软换行照样搜得到）；Markdown 只查页面上看得见的文字（不包括 Mermaid 图未显示的源码，也不包括 KaTeX 为读屏软件生成的数学标记语言 MathML）；JSON 折叠起来的部分不参与查找。重新打开查找栏时，如果保留了上次的搜索词，页面只高亮匹配项，滚动位置保持不变，第一次按 Enter 时跳转到当前匹配项；搜索词与其它 app 共用系统查找剪贴板。文档超过 200 万字符时，在后台执行查找，最多记录 10 万个匹配位置 | ✅ |
-| 顶栏 6 个动作按钮成组停在右端，每颗一个自绘图标（墨迹长边 15pt，逐颗相同）加一行 9pt 文字（复制组 4 个组内间距 8，定位组 2 个组内间距 8，两组之间 12；窗口变宽时富余宽度全部落进标题与按钮组之间的空隙，按钮组不被拉开）：Content 全文（⌥⌘C）、Name 文件名、Full path 绝对路径（⇧⌘C）、Rel path 相对仓库根路径（⌥⇧⌘C；无仓库时置灰）；Finder 即 Reveal in Finder；More 溢出菜单包含 Wrap Lines 开关（markdown 走 WebView，该项对它无作用因而置灰）。全部按钮无壳 + 悬停浅底（`HoverButton`）；选区触发浮动 chip（`NSTextView` 与 Markdown WebView 两条路径，Markdown 场景通过源行号启发式定位）——"path:line" 恒有，JSON / JSONL 且路径非根时左侧并排 "jq path"，两者成组右对齐选区尾端后整体做越界校正 | ✅ |
-| 顶栏文件名下方的副标题以文件最后更改时间开头：`最后更改于：2026 年 10 月 20 日 14:32:05  \|  Markdown  \|  11 KB  \|  UTF-8`（本地时区、24 小时制、精确到秒，取自读文件时的磁盘修改时间；文件被外部改写、重读之后随之刷新），用来对上文件是哪次会话里生成或改写的。副标题放不下时从尾部省略，时间一段最后才被截，不撑宽窗口 | ✅ |
-| XML / plist 缩进格式化 + 正则语法高亮 | ✅ |
-| 拖放打开 / Finder 打开方式 / 三档大小上限（文件读取 80 MB、富格式化 8 MB、语法高亮 1.5M UTF-16 字符） | ✅ |
-| 最近打开的文件：File ▸ Open Recent 子菜单 + 空白窗口（没打开文件时）里的 Recent Files 列表，最多 20 条、最新在前、跨重启保留（UserDefaults `PeekyRecentFiles`，终端版共用这份记录），Clear Menu / Clear 清空。每条写文件名 + 位置（仓库名、`仓库 › worktree 名`、或仓库外的 `~` 缩写父目录；同一仓库内同名才补目录）。打不开的条目保留、置灰、不可点，行尾写原因：所在 git worktree 整个不在了写 `Worktree deleted`，其余写 `File moved or deleted`；悬停提示给完整路径与一句说明 | ✅ |
-| 终端版 `peek-tui`：在当前终端里全屏打开文件或目录，`q` 退出；`peek` 在终端里运行时 exec 它，`--app` 或标准输出不是终端时走 app；随 app 打包在 `Contents/MacOS/`；输出到管道时输出排好版的纯文字 | ✅（Ghostty 分栏实测待用户） |
-| 终端版显示：纯文本、源码（shiki 高亮，固定 Dark Modern 底）、XML / plist、Markdown（按终端宽度排版：表格、列表、引用、代码块、链接 OSC 8；H1 / H2 在 kitty 下用 OSC 66 真文字放大、在 Ghostty 下画成图片；kitty / Ghostty 下只由图片组成的段落里的本地图片（一张接一张往下排，上方一行说明）与 ` ```mermaid ` 代码块显示成图片，Mermaid 图由 app 包里的 `peeky-mermaid` 在后台画，画好前显示代码）、JSON / JSONL（折叠、jq 路径常驻状态栏、坏行标红）；超过 1 MB 需格式化的文件先显示原文再替换 | ✅ |
-| 终端版侧栏：Open（打开的文件 + 与 app 共用的最近打开）、Files（版本库根的文件树，磁盘变化 1 秒内同步；切到仓库外的文件时换树根）与 Contents（Markdown 1–4 级标题大纲）；一次可开多个文件，`[` / `]` 切换、`x` 关掉，各自保留视口与折叠；当前文件被改写后自动重读、视口按源行留在原处 | ✅ |
-| 终端版交互：鼠标拖选 / 双击选词 / 三击选行，`y` / ⌘C 复制（装饰不复制，JSON 折叠态复制完整内容）；复制文件名 / 绝对路径 / 相对路径 / 全文 / 「路径:行号」（选中时状态栏显示）；`:行号` 跳行；`/` 全文搜索（`n` / `N` 前后跳，大文件在后台分批搜）；`?` 帮助浮层；配色跟随终端明暗（以 OSC 11 背景色为准） | ✅ |
-| 端到端冷启计时验收（plan W5） | ⏳ 后续 |
-| 全局主题统一（`PeekyTheme` 覆盖侧栏 / 源码高亮 / Markdown） | ⏳ 后续（#58） |
+## 功能清单
+| 功能 |
+|---|
+| 多窗口 + 每窗口多 tab；打开新文件时复用当前 key window；⌘W 关闭当前文件（窗口已无文件时关闭窗口），⇧⌘W 关闭窗口 |
+| `peeky://open` URL scheme + CLI `path:line[:column]` 支持行列跳转 |
+| 侧栏文件树：`RepoRoot` 识别代码仓库根，`DirectoryLister` 按需枚举一级子项 |
+| 文件树与磁盘保持同步：FSEvents 监听树根，已展开目录的内容一变就地重列、最前 tab 的文件内容一变就地重读（留在原阅读位置）；展开某目录、⌘R（View 菜单 Refresh from Disk）同样触发对账。刷新范围收窄到「此刻看得见的东西」——没展开的目录与后台 tab 的文件走惰性，各自在展开时 / 切过去时才对账 |
+| 侧栏三个 tab（Open / Files / Contents）单选切换；Markdown 无大纲时 Contents 置灰回退 Files；选择通过 UserDefaults 持久化 |
+| `peek` shell 包装（`bin/peek`），`build-app.sh --install` 一并部署到 `~/Applications` 与 `~/.local/bin` |
+| Markdown：swift-markdown 解析为 HTML（`MarkdownHTMLRenderer`），WKWebView 用 github-markdown.css 渲染；支持 GitHub 风格的 Markdown（GFM），包括表格、任务列表、嵌套引用、围栏代码块、标题和分隔线；侧栏大纲支持点击跳转；标题锚点按 GitHub 的规则生成，`[见第二节](#第二节)` 这类页内链接可以跳转到对应标题；正文里的本机图片（相对路径、绝对路径、`file://`）直接显示；点击指向本机文本文件（含 `.md`）的链接时，Peeky 打开文件，链接带有 `#标题` 时再跳转到对应标题；目录、其他本机文件和网址由系统默认程序打开，当前预览继续显示原文件；` ```mermaid ` 代码块画成图（mermaid.js 11.17.2，只在文档含图时加载；图随系统切换浅色或深色外观，并在外观切换后重新绘制；语法错误时保留源码并写出原因）；代码块内语法高亮的开发进展见 issue #16 |
+| JSON / JSONL：缩进格式化 + 词法高亮（键 / 字符串 / 数字 / bool / null / 标点）+ ⌘C 选中复制；可视区惰性上色（`NSLayoutManager` 临时属性，只处理屏幕可见行），大文件不阻塞；跟随系统明暗；JSONL 解析失败的行以红色标注 |
+| JSON / JSONL 交互：gutter 折叠三角（对象和数组点击折叠/展开，行号连续）、折叠占位符 `⟷`、缩进虚线导轨、底部状态栏（行、列、选中字符数、文件大小，坐标以源文件为准）、双击选中整个 element、折叠状态下复制展开为完整 JSON；折叠映射与坐标计算是纯函数模块（`JSONFoldMap` / `JSONFoldComposer`），配色新增 7 个语义 token 到 `PeekyTheme` |
+| JSON / JSONL 节点路径：光标所在行的 jq 路径常驻显示在底部状态栏（超 60 字符中段省略），选区浮动 "jq path" chip 一键复制——点击复制 jq 表达式（`.users[0].user.phone`，可直接 `jq '<粘贴>' file.json`），⌥ 点击复制点分形态（`users.0.user.phone`）；逐行路径索引是纯函数模块 `JSONPathMap`（父指针树，避免逐行物化路径数组），仅在 JSON 结构解析成功时建立，语法错误的文件不显示推测路径 |
+| 源码语法高亮：JavaScriptCore + shiki，VS Code Dark Modern 主题，覆盖 16 个扩展名（py / ts / js / mjs / cjs / json / yaml / yml / toml / sh / bash / zsh / swift / ini / conf / config）；流式分块高亮 + 启动预热；超过 1.5M UTF-16 字符时回退为等宽原文 |
+| 行号 gutter（`NSRulerView`，只渲染可视区；软换行的续行不编号）；全文可选中 ⌘C |
+| Markdown 扩展写法（app 与终端版用同一套识别规则）：GitHub 支持的脚注 `[^x]`（正文显示可点击的上标编号，文末列出脚注内容；点击每条脚注末尾的 ↩ 可返回正文中的引用位置）、提示框 `> [!NOTE]`、`[!TIP]`、`[!IMPORTANT]`、`[!WARNING]`、`[!CAUTION]` 五种、emoji 短码 `:rocket:`、裸网址（正文里没用 `[文字](网址)` 包起来的网址）与邮箱自动成链接、数学公式（`$…$`、`$$…$$`、` ```math `）；另外支持三种 GitHub 不支持、本机文档常见的写法：`\(…\)` / `\[…\]` 公式、`[[名字]]` 双中括号链接（打开同目录的 `名字.md`，`![[图.png]]` 显示图片）、`:::tip 标题` … `:::` 冒号提示框（`tip` 处可填写上述五种提示框的类型名称，也支持笔记软件 Obsidian 使用的提示框类型别名，例如 `info` 对应 NOTE，`danger` 对应 CAUTION）。app 里的公式用 KaTeX 0.19.1 排版，只在文档含公式时加载；终端版的行内公式转成 Unicode 文字（`x^2` 显示为 `x²`），单独成段的公式在 kitty / Ghostty 里由辅助程序 `peeky-mermaid`（原来画 Mermaid 图，现在也画公式）画成图，其他终端显示公式原文。金额（如 `$5`）、表头中的 `($)` 和 Excel 区域引用（如 `$B:$E`）均按普通文字显示 |
+| 终端版链接与 HTML：按回车键打开光标所在行的第一个链接。链接为 `#标题` 时，跳转到本文中的对应标题，`#` 后面也可以直接填写标题原文；本机文本文件开新标签并跳到 `#标题`，目录与其他本机文件交系统打开，文件不存在时提示「找不到文件」；脚注引用在终端版显示成 `[n]`（n 是编号），回车跳到文末那条来源，文末每条开头的 `[n]` 跳回正文。Markdown 里的 HTML 标签转成文字：注释与脚本不显示，`<br>` 换行，`<details>` 显示「▸ 摘要」一行和里面的内容，`<img>` 显示「[图片] 说明」，其余标签只留文字 |
+| 文件内查找（⌘F）：Edit ▸ Find 子菜单（Find… ⌘F / Find Next ⌘G / Find Previous ⇧⌘G / Use Selection for Find ⌘E）；内容区顶部展开查找栏（搜索框、计数「3 of 12」/「No matches」、上一个 / 下一个、Done），边打字边查，所有匹配项使用同一种高亮颜色，当前匹配项使用另一种颜色，内容区自动滚动，将当前匹配项显示在可视区域距顶部约三分之一的位置；按 Enter 跳转到下一个匹配项，按 ⇧Enter 跳转到上一个匹配项，到达首尾后循环跳转，按 Esc 或点击 Done 收起查找栏后，当前匹配项的文字保持选中。不分大小写；搜索词里的空格匹配正文任意一段空白（Markdown 软换行照样搜得到）；Markdown 只查页面上看得见的文字（不包括 Mermaid 图未显示的源码，也不包括 KaTeX 为读屏软件生成的数学标记语言 MathML）；JSON 折叠起来的部分不参与查找。重新打开查找栏时，如果保留了上次的搜索词，页面只高亮匹配项，滚动位置保持不变，第一次按 Enter 时跳转到当前匹配项；搜索词与其它 app 共用系统查找剪贴板。文档超过 200 万字符时，在后台执行查找，最多记录 10 万个匹配位置 |
+| 顶栏 6 个动作按钮成组停在右端，每颗一个自绘图标（墨迹长边 15pt，逐颗相同）加一行 9pt 文字（复制组 4 个组内间距 8，定位组 2 个组内间距 8，两组之间 12；窗口变宽时富余宽度全部落进标题与按钮组之间的空隙，按钮组不被拉开）：Content 全文（⌥⌘C）、Name 文件名、Full path 绝对路径（⇧⌘C）、Rel path 相对仓库根路径（⌥⇧⌘C；无仓库时置灰）；Finder 即 Reveal in Finder；More 溢出菜单包含 Wrap Lines 开关（markdown 走 WebView，该项对它无作用因而置灰）。全部按钮无壳 + 悬停浅底（`HoverButton`）；选区触发浮动 chip（`NSTextView` 与 Markdown WebView 两条路径，Markdown 场景通过源行号启发式定位）——"path:line" 恒有，JSON / JSONL 且路径非根时左侧并排 "jq path"，两者成组右对齐选区尾端后整体做越界校正 |
+| 顶栏文件名下方的副标题以文件最后更改时间开头：`最后更改于：2026 年 10 月 20 日 14:32:05  \|  Markdown  \|  11 KB  \|  UTF-8`（本地时区、24 小时制、精确到秒，取自读文件时的磁盘修改时间；文件被外部改写、重读之后随之刷新），用来对上文件是哪次会话里生成或改写的。副标题放不下时从尾部省略，时间一段最后才被截，不撑宽窗口 |
+| XML / plist 缩进格式化 + 正则语法高亮 |
+| 拖放打开 / Finder 打开方式 / 三档大小上限（文件读取 80 MB、富格式化 8 MB、语法高亮 1.5M UTF-16 字符） |
+| 最近打开的文件：File ▸ Open Recent 子菜单 + 空白窗口（没打开文件时）里的 Recent Files 列表，最多 20 条、最新在前、跨重启保留（UserDefaults `PeekyRecentFiles`，终端版共用这份记录），Clear Menu / Clear 清空。每条写文件名 + 位置（仓库名、`仓库 › worktree 名`、或仓库外的 `~` 缩写父目录；同一仓库内同名才补目录）。打不开的条目保留、置灰、不可点，行尾写原因：所在 git worktree 整个不在了写 `Worktree deleted`，其余写 `File moved or deleted`；悬停提示给完整路径与一句说明 |
+| 终端版 `peek-tui`：在当前终端里全屏打开文件或目录，`q` 退出；`peek` 在终端里运行时 exec 它，`--app` 或标准输出不是终端时走 app；随 app 打包在 `Contents/MacOS/`；输出到管道时输出排好版的纯文字 |
+| 终端版显示：纯文本、源码（shiki 高亮，固定 Dark Modern 底）、XML / plist、Markdown（按终端宽度排版：表格、列表、引用、代码块、链接 OSC 8；H1 / H2 在 kitty 下用 OSC 66 真文字放大、在 Ghostty 下画成图片；kitty / Ghostty 下只由图片组成的段落里的本地图片（一张接一张往下排，上方一行说明）与 ` ```mermaid ` 代码块显示成图片，Mermaid 图由 app 包里的 `peeky-mermaid` 在后台画，画好前显示代码）、JSON / JSONL（折叠、jq 路径常驻状态栏、坏行标红）；超过 1 MB 需格式化的文件先显示原文再替换 |
+| 终端版侧栏：Open（打开的文件 + 与 app 共用的最近打开）、Files（版本库根的文件树，磁盘变化 1 秒内同步；切到仓库外的文件时换树根）与 Contents（Markdown 1–4 级标题大纲）；一次可开多个文件，`[` / `]` 切换、`x` 关掉，各自保留视口与折叠；当前文件被改写后自动重读、视口按源行留在原处 |
+| 终端版交互：鼠标拖选 / 双击选词 / 三击选行，`y` / ⌘C 复制（装饰不复制，JSON 折叠态复制完整内容）；复制文件名 / 绝对路径 / 相对路径 / 全文 / 「路径:行号」（选中时状态栏显示）；`:行号` 跳行；`/` 全文搜索（`n` / `N` 前后跳，大文件在后台分批搜）；`?` 帮助浮层；配色跟随终端明暗（以 OSC 11 背景色为准） |
 
 ## 核心 Data Model（概览）
 - `OpenRequest { url, line?, column? }`：CLI / Finder / scheme 三个来源统一后的打开请求
