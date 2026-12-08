@@ -334,6 +334,6 @@ In Progress —— 批次 1（R0-R6b + 验收整改）已完成并合入 main（
 
 批次 2 补丁第二轮（2026-07-16 实机复验，架构师亲修，用 NSLog 数值化验证真值）：① inline 胶囊在表格里显示为整格黑/白长条——根因是 NSTextTable 的单元格底色与边框本身也经 `fillBackgroundRectArray` 绘制（charRange 落在单元格内容上、location 也带 inline 标记），旧 inline 分支据 location 标记就拦截，把单元格边框/底色画成整格胶囊（黑条=被画成整格的边框色 `separator·0.45`），且 `boundingRect`/`enumerateEnclosingRects` 在格内均返回整格宽、暗色动态色又按默认浅色解析成近白。修法：inline 分支加颜色守卫（仅当传入 `color` 等于该处 `.backgroundColor` 属性值——即 inline 自身底色填充——才画胶囊，单元格底色/边框放行给 super）；几何改用传入的 `rectArray`（TextKit 为该底色段算好的字形紧致矩形，格内外都正确），逐个按 baseline+字体度量收紧纵向、横向 ±4pt 内边距画圆角；新增 `resolvedBackgroundColor` 按 textView `effectiveAppearance` 解析底色（块级/胶囊共用）。② 用户选择「填满窗口去限宽」：`applyMarkdownReadingColumn` 改为固定对称内边距（markdown 32pt / 其余 18pt），正文靠 widthTracksTextView+autoresize 随窗口变宽；固定内边距不依赖宽度，初始 CLI 打开与拖拽 resize 都无需重算，故 V3 的 clip-view frameDidChange 观察者随之移除（连同 deinit/windowDidResize 中相关代码）。全量 128 测试全绿、release 构建通过。
 
-批次 2 及其补丁经用户 2026-07-16 实机复验通过（Markdown 间距/代码块块级底色与内边距/大纲跳转置顶/inline 紧致圆角胶囊/阅读列填满去限宽），**issue #8 关闭**。批次 2 收尾完成。后续批次 = issues #9（高亮主题浅暗统一/Python token 覆盖度）/#11（侧栏三区改 tabs）/ W4b（JSONL 表格）/ W5（端到端冷启验收），细化后另拆 BACKLOG 送批。
+批次 2 及其补丁经用户 2026-07-16 实机复验通过（Markdown 间距/代码块块级底色与内边距/大纲跳转置顶/inline 紧致圆角胶囊/阅读列填满去限宽），**issue #8 关闭**。批次 2 收尾完成。后续批次 = issues #9（高亮主题浅暗统一/Python token 覆盖度）/#11（侧栏三区改 tabs）/ W4b（JSONL 表格）/ W5（端到端冷启验收，见 issue #68）。
 
-其余以 issues 管理：#9（高亮主题浅暗统一/Python token 覆盖度）、#11（侧栏三区改 tabs）。后续批次 = 上述 issues + W4b/W5，细化后另拆 BACKLOG 送批。
+其余以 issues 管理：#9（高亮主题浅暗统一/Python token 覆盖度）、#11（侧栏三区改 tabs）、#68（W5 端到端冷启验收）。后续批次 = 上述 issues + W4b。
